@@ -78,6 +78,12 @@ def _register(
     schema = _schema(signature.return_annotation)
     if schema:
         descriptor["outputSchema"] = schema
+    if inspect.iscoroutinefunction(function):
+
+        async def call_async(args: dict[str, Any]) -> Any:
+            return await call(args)
+
+        return call_async, descriptor
     return call, descriptor
 
 

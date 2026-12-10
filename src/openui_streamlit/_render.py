@@ -6,7 +6,7 @@ import asyncio
 import inspect
 import json
 from collections import Counter
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import AsyncIterable, Callable, Iterable, Iterator
 from dataclasses import dataclass, field, replace
 from functools import lru_cache
 from typing import Any
@@ -309,7 +309,7 @@ def render(
 
 
 def stream(
-    chunks: Iterable[str],
+    chunks: Iterable[str] | AsyncIterable[str],
     *,
     key: str,
     library: Library | LibrarySpec | None = None,
@@ -325,11 +325,24 @@ def stream(
     context = ComponentContext(view, library, on_action, ())
     body = st.empty()
     previous: Frame | None = None
-    for chunk in chunks:
+
+    def push(chunk: str) -> None:
+        nonlocal previous
         frame = runtime.load(parser.push(chunk))
         if previous is None or (frame.root, frame.state) != (previous.root, previous.state):
             _draw(body, context, frame, preview=True)
             previous = frame
+
+    if isinstance(chunks, AsyncIterable):
+
+        async def consume() -> None:
+            async for chunk in chunks:
+                push(chunk)
+
+        asyncio.run(consume())
+    else:
+        for chunk in chunks:
+            push(chunk)
     runtime.load(parser.end(), source=parser.source)
     _finish(body, context)
     return runtime

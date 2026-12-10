@@ -1,0 +1,45 @@
+{
+  "source": "Scripted offline response using synthetic fulfillment data",
+  "frames": [
+    {
+      "pause": 0,
+      "delta": "root = Stack([overview, reportCard, handoff, followup])\n"
+    },
+    {
+      "pause": 0.09,
+      "delta": "$region = \"all\"\n$note = \"\"\noverview = Card([intro, metrics])\nintro = CardHeader(\"Weekly operations\", \"Sample figures · December 7–11\")\n"
+    },
+    {
+      "pause": 0.14,
+      "delta": "metrics = Stack([shipped, rate, backlog], \"row\")\nshipped = MetricIndicatorInline(\"\" + report.shipped, \"Orders in selected region\")\nrate = MetricIndicatorInline(\"97.4%\", \"Network on-time delivery\")\n"
+    },
+    {
+      "pause": 0.14,
+      "delta": "backlog = MetricIndicatorInline(\"42\", \"Orders in network backlog\", {direction: \"down\", value: 7})\nreportCard = Card([filter, views])\nfilter = Stack([selector, reset], \"row\")\n"
+    },
+    {
+      "pause": 0.17,
+      "delta": "selector = Select(\"region\", [SelectItem(\"all\", \"All regions\"), SelectItem(\"coastal\", \"Coastal\"), SelectItem(\"inland\", \"Inland\")], null, null, $region)\nreset = Button(\"Reset region\", @Reset($region), \"secondary\")\n"
+    },
+    {
+      "pause": 0.18,
+      "delta": "views = Tabs([trendTab, hubTab])\ntrendTab = TabItem(\"trend\", \"Volume trend\", [trend])\nhubTab = TabItem(\"hubs\", \"Hubs in selected region\", [hubTable])\ntrend = BarChart(days, [volume], \"grouped\", \"Day\", \"Shipments\", 240)\n"
+    },
+    {
+      "pause": 0.2,
+      "delta": "days = [\"Mon\", \"Tue\", \"Wed\", \"Thu\", \"Fri\"]\nvolume = Series(\"Shipments\", [198, 221, 248, 287, 330])\nhubTable = Table([Col(\"Hub\", report.rows.name), Col(\"Orders\", report.rows.orders, \"number\"), Col(\"On time\", report.rows.onTime)])\n"
+    },
+    {
+      "pause": 0.12,
+      "delta": "report = Query(\"load_shipments\", {region: $region}, {rows: [], count: 0, shipped: 0})\nhandoff = Card([InlineHeader(\"Shift handoff\", \"Save a note for the next shift.\"), noteForm])\nnoteForm = Form(\"handoff\", Buttons([save]), [noteControl])\n"
+    },
+    {
+      "pause": 0.12,
+      "delta": "noteControl = FormControl(\"Handoff note\", noteInput)\nnoteInput = TextArea(\"note\", \"Anything the next shift should know?\", 3, {required: true, minLength: 8}, $note)\nsaved = Mutation(\"save_handoff\", {region: $region, note: $note})\n"
+    },
+    {
+      "pause": 0.15,
+      "delta": "save = Button(\"Save handoff\", Action([@Run(saved), @ToAssistant(\"Summarize the saved handoff\", {region: $region, note: $note}), @Reset($note)]))\nfollowup = FollowUpBlock([FollowUpItem(\"Which hub needs attention?\")])"
+    }
+  ]
+}

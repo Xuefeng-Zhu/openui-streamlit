@@ -195,7 +195,6 @@ def _input(context: ComponentContext, props: Props) -> None:
                 max_value=upper,
                 step=step,
                 help=help_text,
-                value=tuple([lower, upper]) if isinstance(selected, tuple) else None,
             )
     elif kind in {"CheckBoxGroup", "SwitchGroup"}:
         _checks(context, props, kind, label, value, changed, help_text)

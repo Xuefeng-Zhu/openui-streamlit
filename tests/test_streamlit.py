@@ -1,0 +1,301 @@
+"""Exercise OpenUI through real widgets and Streamlit reruns without a browser."""
+
+import json
+from copy import deepcopy
+
+import pytest
+import streamlit as st
+from streamlit.testing.v1 import AppTest
+from test_conformance import INTERACTIONS, case_id, check_interactions, json_file, read
+
+from openui_streamlit import Runtime, library_spec
+from openui_streamlit._render import RENDERERS
+from openui_streamlit.lang import CallableTools
+
+FIXTURE_APP = """
+import streamlit as st
+from openui_streamlit import render
+
+st.session_state.runtime = render(
+    st.session_state.source, key="fixture", library=st.session_state.library,
+    tools=st.session_state.tools, on_action=st.session_state.events.append,
+)
+"""
+
+
+def _app(source):
+    return AppTest.from_string(source, default_timeout=20)
+
+
+def _keys(widget):
+    if not widget.key or ":[[" not in widget.key:
+        return ()
+    path, _part = json.loads(widget.key[widget.key.index(":[[") + 1 :])
+    return tuple(segment[1] for segment in path)
+
+
+def _find(widgets, component_id):
+    return next((widget for widget in widgets if component_id in _keys(widget)), None)
+
+
+@pytest.mark.parametrize("case", INTERACTIONS, ids=case_id)
+def test_level_two_streamlit_widgets(case, library):
+    fixture = json_file(case / "interactions.json")
+    steps = iter(fixture["interactions"])
+    expected = deepcopy(fixture["expected"])
+    events, calls = [], []
+    tools = CallableTools()
+    link_urls = []
+
+    def register(step):
+        name, result = step["tool"], step["result"]
+
+        async def tool(args):
+            calls.append({"tool": name, "args": deepcopy(args)})
+            return deepcopy(result)
+
+        tools.tools[name] = tool
+
+    app = _app(FIXTURE_APP)
+    app.session_state.source = read(case / "input.oui")
+    app.session_state.library = library
+    app.session_state.tools = tools
+    app.session_state.events = events
+    step = next(steps, None)
+    while step is not None and "tool" in step:
+        register(step)
+        step = next(steps, None)
+    app.run()
+    while step is not None:
+        assert not app.exception
+        if "type" in step:
+            name, value = step["type"]
+            widget = _find([*app.text_input, *app.selectbox], name)
+            assert widget is not None, name
+            widget.set_value(value).run()
+        elif "click" in step:
+            name = step["click"]
+            widget = _find(app.button, name)
+            if widget is not None:
+                assert not widget.disabled
+                widget.click().run()
+            else:
+                # AppTest exposes link protos but cannot open a browser tab.
+                node = app.session_state.runtime.program.statements[name]
+                label = dict(node.value.props)["label"].value
+                links = [link.proto for link in app.get("link_button") if link.proto.label == label]
+                assert len(links) == 1 and not links[0].disabled, name
+                link_urls.append(links[0].url)
+        else:
+            register(step)
+        step = next(steps, None)
+
+    assert not app.exception
+    assert link_urls == [
+        event["params"]["url"] for event in expected["events"] if event["type"] == "open_url"
+    ]
+    expected["events"] = [event for event in expected["events"] if event["type"] != "open_url"]
+    check_interactions(expected, events, app.session_state.runtime.state, calls)
+
+
+def test_progressive_dashboard_finalizes_then_runs_queries(monkeypatch):
+    seen_buttons = []
+    button = st.button
+
+    def observe(label, **kwargs):
+        seen_buttons.append((label, kwargs["disabled"] if "disabled" in kwargs else False))
+        return button(label, **kwargs)
+
+    monkeypatch.setattr(st, "button", observe)
+    app = _app("""
+import streamlit as st
+from openui_streamlit import stream
+
+st.session_state.progress = []
+parts = [
+    "root = Card([title, later, go, chart])\\n",
+    'title = CardHeader("Operations", "Today")\\n',
+    'go = Button("Acknowledge")\\n',
+    'chart = BarChart(["Mon", "Tue"], [Series("Tickets", data.counts)])\\n',
+    'data = Query("tickets", {}, {counts: [0, 0]})\\n',
+    'later = TextContent("Tickets today")',
+]
+
+async def chunks():
+    for part in parts:
+        yield part
+        st.session_state.progress.append(part)
+
+async def tickets():
+    assert st.session_state.progress == parts
+    return {"counts": [2, 5]}
+
+st.session_state.runtime = stream(chunks(), key="dashboard", tools={"tickets": tickets})
+""").run()
+    assert not app.exception
+    assert not app.error
+    assert app.subheader[0].value == "Operations"
+    assert any(el.value == "Tickets today" for el in app.markdown)
+    assert app.get("arrow_vega_lite_chart") or app.get("vega_lite_chart")
+    assert ("Acknowledge", True) in seen_buttons
+    assert seen_buttons[-1] == ("Acknowledge", False)
+    runtime = app.session_state.runtime
+    source = "".join(app.session_state.progress)
+    assert runtime.source == source
+    batch = Runtime(runtime.library)
+    batch.load(source)
+    assert runtime.program == batch.program
+    assert runtime.tool_statuses() == {"data": "success"}
+
+
+def test_inline_validation_blocks_primary_submit():
+    app = _app("""
+import streamlit as st
+from openui_streamlit import render
+
+st.session_state.setdefault("events", [])
+render('''
+root = Card([form])
+form = Form("contact", Buttons([send]), [FormControl("Email address", email, "Required")])
+email = Input("email", "you@example.com", "email", {required: true, email: true})
+send = Button("Send", @ToAssistant("Send note"))
+''', key="contact", on_action=st.session_state.events.append)
+""").run()
+    assert not app.exception
+    assert app.error[0].value == "This field is required"
+    assert app.button[0].disabled
+    app.text_input[0].set_value("invalid").run()
+    assert app.error[0].value == "Please enter a valid email"
+    assert app.button[0].disabled
+    assert app.session_state.events == []
+    app.text_input[0].set_value("support@example.com").run()
+    assert not app.error and not app.button[0].disabled
+    app.button[0].click().run()
+    assert app.session_state.events[0]["formState"] == {
+        "contact": {"email": {"value": "support@example.com", "componentType": "input"}},
+    }
+
+
+def test_bound_widgets_follow_set_and_reset_with_stable_keys():
+    app = _app("""
+import streamlit as st
+from openui_streamlit import render
+
+st.session_state.runtime = render(st.session_state.source, key="bindings")
+""")
+    app.session_state.source = """
+$note = "default"
+root = Stack([late, note, note, set, reset])
+note = Input("note", "Write here", "text", null, $note)
+set = Button("Set", @Set($note, "changed"))
+reset = Button("Reset", @Reset($note))
+"""
+    app.run()
+    assert not app.exception
+    assert len(app.text_input) == 2
+    keys = [widget.key for widget in app.text_input]
+    assert len(set(keys)) == 2
+    app.button[0].click().run()
+    assert [widget.value for widget in app.text_input] == ["changed", "changed"]
+    app.session_state.source += '\nlate = TextContent("New sibling")'
+    app.run()
+    assert [widget.key for widget in app.text_input] == keys
+    assert [widget.value for widget in app.text_input] == ["changed", "changed"]
+    app.button[1].click().run()
+    assert [widget.key for widget in app.text_input] == keys
+    assert [widget.value for widget in app.text_input] == ["default", "default"]
+    assert app.session_state.runtime.state == {"$note": "default"}
+
+
+def test_query_errors_can_retry():
+    app = _app("""
+import streamlit as st
+from openui_streamlit import render
+
+st.session_state.setdefault("attempts", 0)
+async def fetch():
+    st.session_state.attempts += 1
+    if st.session_state.attempts == 1:
+        raise RuntimeError("Offline")
+    return {"value": "Available"}
+
+st.session_state.runtime = render('''
+root = TextContent(data.value)
+data = Query("fetch", {}, {value: "Waiting"})
+''', key="query", tools={"fetch": fetch})
+""").run()
+    assert not app.exception
+    assert app.error[0].value == "Offline"
+    assert app.markdown[0].value == "Waiting"
+    assert app.session_state.runtime.tool_statuses() == {"data": "error"}
+    app.button[0].click().run()
+    assert not app.error
+    assert app.markdown[0].value == "Available"
+    assert app.session_state.runtime.tool_statuses() == {"data": "success"}
+    app.run()
+    assert app.session_state.attempts == 2
+
+
+def test_query_refresh_uses_deadline_across_script_runs(monkeypatch):
+    from openui_streamlit.lang import tools
+
+    clock = [1000.0]
+    monkeypatch.setattr(tools, "monotonic", lambda: clock[0])
+    app = _app("""
+import streamlit as st
+from openui_streamlit import render
+
+st.session_state.setdefault("attempts", 0)
+async def fetch():
+    st.session_state.attempts += 1
+    return {"value": "" + str(st.session_state.attempts)}
+
+render('''
+root = TextContent(data.value)
+data = Query("fetch", {}, {value: "Waiting"}, 5)
+''', key="timer", tools={"fetch": fetch})
+""").run()
+    assert not app.exception
+    assert app.markdown[0].value == "1"
+    clock[0] += 4
+    app.run()
+    assert app.markdown[0].value == "1"
+    clock[0] += 1
+    app.run()
+    assert app.markdown[0].value == "2"
+
+
+def test_library_maps_all_components_and_renders_data_views():
+    assert library_spec().components.keys() <= RENDERERS.keys()
+    app = _app("""
+from openui_streamlit import render
+
+render('''
+root = Stack([tabs, accordion, grid, edit, modal])
+tabs = Tabs([TabItem("volume", "Volume", [bar, line, area, horizontal, scatter]),
+             TabItem("mix", "Mix", [radar, pie, radial, stacked])])
+accordion = Accordion([AccordionItem("notes", "Notes", [TextContent("Coverage")])])
+bars = Series("Requests", [2, 5, 6])
+labels = ["Tuesday", "Monday", "Friday"]
+bar = BarChart(labels, [bars], "grouped")
+line = LineChart(labels, [bars], "step")
+area = AreaChart(["A", "B", "C"], [bars])
+horizontal = HorizontalBarChart(labels, [bars], "stacked")
+radar = RadarChart(labels, [bars])
+pie = PieChart(labels, [2, 5, 6], "donut", "semiCircular")
+radial = RadialChart(labels, [2, 5, 6])
+stacked = SingleStackedBarChart(labels, [2, 5, 6])
+scatter = ScatterChart([ScatterSeries("Events", [Point(1, 2, 5), Point(2, 3)])])
+grid = Table([Col("Weekday", labels), Col("Count", [2, 5, 6], "number")])
+edit = EditableTable("events", [{type: "number", key: "amount", header: "Count"}],
+    [{id: "one", values: [2]}])
+modal = Modal("More", true, [TextContent("Details")])
+''', key="data")
+""").run()
+    assert not app.exception
+    assert not app.error
+    assert len(app.dataframe) == 2
+    assert len(app.get("arrow_vega_lite_chart") or app.get("vega_lite_chart")) == 9
+    assert [tab.label for tab in app.tabs] == ["Volume", "Mix"]
+    assert app.expander[0].label == "Notes"
+    assert any(markdown.value == "Details" for markdown in app.markdown)
