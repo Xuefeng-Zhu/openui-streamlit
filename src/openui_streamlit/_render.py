@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import inspect
 import json
 from collections import Counter
 from collections.abc import Callable, Iterable, Iterator
@@ -14,6 +15,7 @@ from urllib.parse import urlsplit
 import streamlit as st
 
 from ._components import COMPONENTS
+from ._inputs import FORM_COMPONENTS, fields_in
 from .lang import Action, ActionStep, Element, Field, Frame, LibrarySpec, Runtime, StreamingParser
 from .lang.syntax import Kind
 from .library import Library, library_spec
@@ -21,6 +23,7 @@ from .tools import PythonTools, Tools
 
 ActionHandler = Callable[[dict[str, Any]], Any]
 Path = tuple[tuple[str, str, int], ...]
+RENDERERS = {**COMPONENTS, **FORM_COMPONENTS}
 
 
 def web_url(value: Any) -> str | None:
@@ -69,6 +72,7 @@ class ComponentContext:
     fields: tuple[Field, ...] = ()
     label: str = ""
     help: str = ""
+    node: Element | None = None
 
     @property
     def runtime(self) -> Runtime:
@@ -99,11 +103,12 @@ class ComponentContext:
         custom = (
             self._library.factories.get(node.type) if isinstance(self._library, Library) else None
         )
-        renderer = COMPONENTS.get(node.type)
+        renderer = RENDERERS.get(node.type)
+        context = replace(self, node=node)
         if custom is not None:
-            custom(self, node.props)
+            custom(context, node.props)
         elif renderer is not None:
-            renderer(self, node.props)
+            renderer(context, node.props)
         else:
             st.warning(f"Unsupported OpenUI component: {node.type}")
 
@@ -131,15 +136,12 @@ class ComponentContext:
 
         validates = primary and self.form is not None
         if validates and isinstance(action, Action):
-            validates = any(
-                step.name not in {"Set", "Reset", "OpenUrl", "Run"}
-                or (
-                    step.name == "Run"
-                    and self.runtime.program.statements[step.args[0]].kind == Kind.MUTATION
-                )
-                for step in action.steps
-            )
-        blocked = validates and not self.runtime.validate_form(self.fields, form=self.form)
+            validates = any(self._submits(step) for step in action.steps)
+        blocked = (
+            not self.disabled
+            and validates
+            and not self.runtime.validate_form(self.fields, form=self.form)
+        )
 
         async def dispatch() -> None:
             await self.runtime.dispatch(
@@ -154,6 +156,12 @@ class ComponentContext:
             on_click=None if self.disabled else self._view.pending.append,
             args=(dispatch,),
         )
+
+    def _submits(self, step: ActionStep) -> bool:
+        if step.name == "Run":
+            statement = self.runtime.program.statements.get(step.args[0])
+            return statement is not None and statement.kind == Kind.MUTATION
+        return step.name not in {"Set", "Reset", "OpenUrl"}
 
     def _event(self, event: dict[str, Any]) -> Any:
         if event["type"] == "open_url":
@@ -198,7 +206,8 @@ def _draw(slot, context: ComponentContext, frame: Frame, *, preview: bool = Fals
     if preview:
         context._view.preview += 1
     with slot.container():
-        replace(context, disabled=preview).children(frame.root, slot="root")
+        fields = tuple(fields_in(frame.root, context.runtime))
+        replace(context, disabled=preview, fields=fields).children(frame.root, slot="root")
 
 
 def _loading(statuses: dict[str, str]) -> list[str]:
@@ -227,7 +236,8 @@ def _finish(body, context: ComponentContext) -> None:
         try:
             runtime.start()
             for operation in pending:
-                if result := operation():
+                result = operation()
+                if inspect.isawaitable(result):
                     await result
             await runtime.wait_idle(include_events=True)
         finally:
