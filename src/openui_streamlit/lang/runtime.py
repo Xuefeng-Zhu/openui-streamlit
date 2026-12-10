@@ -225,6 +225,18 @@ class Runtime:
         """Return host-only loading, refetching, and error metadata for a query."""
         return self._tools.query_status(name)
 
+    def tool_statuses(self) -> dict[str, str]:
+        """Return the current lifecycle status of each query and mutation."""
+        return self._tools.statuses()
+
+    def set_tool_provider(self, provider: ToolProvider) -> None:
+        """Use the current host's tools for subsequent calls."""
+        self._tools.provider = provider
+
+    @property
+    def on_event(self) -> Callable[[dict[str, Any]], Any] | None:
+        return self._on_event
+
     def retry_query(self, name: str) -> None:
         """Retry a failed query after start(), keeping its last result and error meanwhile."""
         self._tools.retry_query(name)
@@ -406,6 +418,7 @@ class Runtime:
         form: str | None = None,
         fields: Sequence[Field] = (),
         validate: bool = True,
+        on_event: Callable[[dict[str, Any]], Any] | None = None,
     ) -> bool:
         """Execute one action plan using the current state and nearest form."""
         if not self.program.final or not isinstance(action, (Action, dict)):
@@ -415,8 +428,9 @@ class Runtime:
         if self._event_errors:
             self._event_errors = ()
             self._render()
+        emit_to = on_event if on_event is not None else self.on_event
         if isinstance(action, dict):
-            return self._legacy_event(action, form, fields)
+            return self._legacy_event(action, form, fields, emit_to)
         for step in action.steps:
             args = step.args
             if step.name == "Set":
@@ -431,15 +445,19 @@ class Runtime:
                     return False
             elif step.name == "ToAssistant":
                 params = {"context": args[1]} if len(args) > 1 else {}
-                self._emit("continue_conversation", args[0], params, form, fields)
+                self._emit("continue_conversation", args[0], params, form, fields, emit_to)
             elif step.name == "OpenUrl":
-                self._emit("open_url", "", {"url": args[0]}, form, fields)
+                self._emit("open_url", "", {"url": args[0]}, form, fields, emit_to)
             else:
-                self._emit(step.name, "", dict(step.params), form, fields)
+                self._emit(step.name, "", dict(step.params), form, fields, emit_to)
         return True
 
     def _legacy_event(
-        self, action: dict[str, Any], form: str | None, fields: Sequence[Field]
+        self,
+        action: dict[str, Any],
+        form: str | None,
+        fields: Sequence[Field],
+        emit_to: Callable[[dict[str, Any]], Any] | None,
     ) -> bool:
         kind = action.get("type")
         if not isinstance(kind, str):
@@ -450,7 +468,7 @@ class Runtime:
             params["url"] = action["url"]
         if kind == "continue_conversation" and "context" in action:
             params["context"] = action["context"]
-        self._emit(kind, action.get("humanFriendlyMessage", ""), params, form, fields)
+        self._emit(kind, action.get("humanFriendlyMessage", ""), params, form, fields, emit_to)
         return True
 
     def _emit(
@@ -460,8 +478,9 @@ class Runtime:
         params: dict[str, Any],
         form: str | None,
         controls: Sequence[Field],
+        emit_to: Callable[[dict[str, Any]], Any] | None,
     ) -> None:
-        if self._on_event is None:
+        if emit_to is None:
             return
         fields = deepcopy(self._forms.get(form, {}))
         for control in controls:
@@ -486,7 +505,7 @@ class Runtime:
             event["formName"] = form
             event["formState"] = {form: fields}
         try:
-            result = self._on_event(event)
+            result = emit_to(event)
         except Exception as error:
             self._report_event_error(error)
             return

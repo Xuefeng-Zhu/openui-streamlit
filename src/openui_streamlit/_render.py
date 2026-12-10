@@ -1,0 +1,306 @@
+"""Bridge OpenUI runtime frames and Streamlit's rerun lifecycle."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+from collections import Counter
+from collections.abc import Callable, Iterable, Iterator
+from dataclasses import dataclass, field, replace
+from functools import lru_cache
+from typing import Any
+from urllib.parse import urlsplit
+
+import streamlit as st
+
+from ._components import COMPONENTS
+from .lang import Action, ActionStep, Element, Field, Frame, LibrarySpec, Runtime, StreamingParser
+from .lang.syntax import Kind
+from .library import Library, library_spec
+from .tools import PythonTools, Tools
+
+ActionHandler = Callable[[dict[str, Any]], Any]
+Path = tuple[tuple[str, str, int], ...]
+
+
+def web_url(value: Any) -> str | None:
+    if not isinstance(value, str) or any(ch.isspace() or ord(ch) < 32 for ch in value):
+        return None
+    try:
+        parsed = urlsplit(value)
+        if parsed.scheme in ("http", "https") and parsed.hostname:
+            return value
+    except ValueError:
+        pass
+    return None
+
+
+def elements(value: Any) -> Iterator[Element]:
+    if isinstance(value, Element):
+        yield value
+    elif isinstance(value, (list, tuple)):
+        for item in value:
+            yield from elements(item)
+
+
+@dataclass
+class _View:
+    namespace: str
+    runtime: Runtime
+    pending: list[Callable] = field(default_factory=list)
+    links: list[str] = field(default_factory=list)
+    preview: int = 0
+
+    def widget_key(self, path: Path, part: str, *, preview: bool = False) -> str:
+        namespace = f"{self.namespace}:preview:{self.preview}" if preview else self.namespace
+        return f"{namespace}:{json.dumps([path, part], separators=(',', ':'))}"
+
+
+@dataclass(frozen=True)
+class ComponentContext:
+    """Draw children, resolve bindings and render actions from a custom component."""
+
+    _view: _View
+    _library: Library | LibrarySpec | None
+    _handler: ActionHandler | None
+    _path: Path
+    disabled: bool = False
+    form: str | None = None
+    fields: tuple[Field, ...] = ()
+    label: str = ""
+    help: str = ""
+
+    @property
+    def runtime(self) -> Runtime:
+        return self._view.runtime
+
+    def read(self, value: Any) -> Any:
+        return self.runtime.read(value)
+
+    def widget_key(self, part: str = "widget") -> str:
+        return self._view.widget_key(self._path, part, preview=self.disabled)
+
+    def child_contexts(
+        self, value: Any, *, slot: str
+    ) -> Iterator[tuple[Element, ComponentContext]]:
+        counts: Counter[str] = Counter()
+        for node in elements(value):
+            identity = node.component_id or node.statement_id or node.type
+            occurrence = counts[identity]
+            counts[identity] += 1
+            path = (*self._path, (slot, identity, occurrence))
+            yield node, replace(self, _path=path)
+
+    def children(self, value: Any, *, slot: str = "children") -> None:
+        for node, child in self.child_contexts(value, slot=slot):
+            child.draw(node)
+
+    def draw(self, node: Element) -> None:
+        custom = (
+            self._library.factories.get(node.type) if isinstance(self._library, Library) else None
+        )
+        renderer = COMPONENTS.get(node.type)
+        if custom is not None:
+            custom(self, node.props)
+        elif renderer is not None:
+            renderer(self, node.props)
+        else:
+            st.warning(f"Unsupported OpenUI component: {node.type}")
+
+    def button(
+        self,
+        label: str,
+        action: Any = None,
+        *,
+        primary: bool = True,
+        part: str = "button",
+    ) -> None:
+        if action is None:
+            action = Action((ActionStep("ToAssistant", (label,)),))
+        url = None
+        is_link = False
+        if isinstance(action, Action) and len(action.steps) == 1:
+            step = action.steps[0]
+            if step.name == "OpenUrl":
+                is_link, url = True, web_url(step.args[0])
+        if isinstance(action, dict) and action.get("type") == "open_url":
+            is_link, url = True, web_url(action.get("url", (action.get("params") or {}).get("url")))
+        if is_link and url is not None:
+            st.link_button(label, url, disabled=self.disabled)
+            return
+
+        validates = primary and self.form is not None
+        if validates and isinstance(action, Action):
+            validates = any(
+                step.name not in {"Set", "Reset", "OpenUrl", "Run"}
+                or (
+                    step.name == "Run"
+                    and self.runtime.program.statements[step.args[0]].kind == Kind.MUTATION
+                )
+                for step in action.steps
+            )
+        blocked = validates and not self.runtime.validate_form(self.fields, form=self.form)
+
+        async def dispatch() -> None:
+            await self.runtime.dispatch(
+                action, form=self.form, fields=self.fields, validate=validates, on_event=self._event
+            )
+
+        st.button(
+            label,
+            key=self.widget_key(part),
+            type="primary" if primary else "secondary",
+            disabled=self.disabled or blocked or is_link,
+            on_click=None if self.disabled else self._view.pending.append,
+            args=(dispatch,),
+        )
+
+    def _event(self, event: dict[str, Any]) -> Any:
+        if event["type"] == "open_url":
+            url = web_url(event["params"].get("url"))
+            if url is None:
+                return None
+            if url not in self._view.links:
+                self._view.links.append(url)
+        handler = self._handler if self._handler is not None else self.runtime.on_event
+        return handler(event) if handler is not None else None
+
+
+@lru_cache(maxsize=1)
+def _default_library() -> LibrarySpec:
+    return library_spec()
+
+
+def _view(
+    key: str,
+    library: Library | LibrarySpec | None,
+    tools: Tools | None,
+    supplied: Runtime | None,
+) -> _View:
+    namespace = f"openui:{key}"
+    view = st.session_state.get(namespace)
+    if supplied is not None:
+        if view is None or view.runtime is not supplied:
+            view = _View(namespace, supplied)
+        if tools is not None:
+            supplied.set_tool_provider(PythonTools(tools))
+    else:
+        spec = library.spec if isinstance(library, Library) else library or _default_library()
+        if view is None or view.runtime.library != spec:
+            functions = library.functions if isinstance(library, Library) else None
+            view = _View(namespace, Runtime(spec, functions=functions))
+        view.runtime.set_tool_provider(PythonTools(tools))
+    st.session_state[namespace] = view
+    return view
+
+
+def _draw(slot, context: ComponentContext, frame: Frame, *, preview: bool = False) -> None:
+    if preview:
+        context._view.preview += 1
+    with slot.container():
+        replace(context, disabled=preview).children(frame.root, slot="root")
+
+
+def _loading(statuses: dict[str, str]) -> list[str]:
+    return [name for name, status in statuses.items() if status in ("loading", "refetching")]
+
+
+def _finish(body, context: ComponentContext) -> None:
+    runtime = context.runtime
+    view = context._view
+    status = st.empty()
+    pending, view.pending = view.pending, []
+
+    async def settle() -> None:
+        previewed = False
+
+        def publish(frame: Frame) -> None:
+            nonlocal previewed
+            loading = _loading(runtime.tool_statuses())
+            if loading:
+                status.info("Loading " + ", ".join(loading) + "…")
+                if not previewed:
+                    _draw(body, context, frame, preview=True)
+                    previewed = True
+
+        unsubscribe = runtime.subscribe(publish)
+        try:
+            runtime.start()
+            for operation in pending:
+                if result := operation():
+                    await result
+            await runtime.wait_idle(include_events=True)
+        finally:
+            unsubscribe()
+
+    asyncio.run(settle())
+    frame = runtime.frame
+    assert frame is not None
+    _draw(body, context, frame, preview=not frame.program.final)
+    with status.container():
+        for error in frame.errors:
+            if error.severity == "warning":
+                st.warning(error.message)
+            else:
+                st.error(error.message)
+            name = error.statement_id
+            if error.source == "query" and name and error.code != "query-cycle":
+                st.button(
+                    f"Retry {name}",
+                    key=view.widget_key((), f"retry:{name}"),
+                    on_click=view.pending.append,
+                    args=(lambda name=name: runtime.retry_query(name),),
+                )
+        for name, phase in runtime.tool_statuses().items():
+            if phase == "success":
+                st.caption(f"{name} · Complete")
+        for url in view.links:
+            st.link_button("Open link", url)
+
+
+def render(
+    source_or_runtime: str | Runtime,
+    *,
+    key: str,
+    library: Library | LibrarySpec | None = None,
+    tools: Tools | None = None,
+    on_action: ActionHandler | None = None,
+) -> Runtime:
+    """Render a program or retain a runtime in the current Streamlit container."""
+    supplied = source_or_runtime if isinstance(source_or_runtime, Runtime) else None
+    view = _view(key, library, tools, supplied)
+    if isinstance(source_or_runtime, str) and (
+        view.runtime.frame is None or view.runtime.source != source_or_runtime
+    ):
+        view.links.clear()
+        view.pending.clear()
+        view.runtime.load(source_or_runtime)
+    _finish(st.empty(), ComponentContext(view, library, on_action, ()))
+    return view.runtime
+
+
+def stream(
+    chunks: Iterable[str],
+    *,
+    key: str,
+    library: Library | LibrarySpec | None = None,
+    tools: Tools | None = None,
+    on_action: ActionHandler | None = None,
+) -> Runtime:
+    """Render successive OpenUI text deltas and return the finalized runtime."""
+    view = _view(key, library, tools, None)
+    view.links.clear()
+    view.pending.clear()
+    runtime = view.runtime
+    parser = StreamingParser(runtime.library)
+    context = ComponentContext(view, library, on_action, ())
+    body = st.empty()
+    previous: Frame | None = None
+    for chunk in chunks:
+        frame = runtime.load(parser.push(chunk))
+        if previous is None or (frame.root, frame.state) != (previous.root, previous.state):
+            _draw(body, context, frame, preview=True)
+            previous = frame
+    runtime.load(parser.end())
+    _finish(body, context)
+    return runtime

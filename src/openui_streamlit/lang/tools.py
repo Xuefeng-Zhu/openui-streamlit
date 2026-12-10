@@ -161,6 +161,17 @@ class ToolManager:
             if item.error
         )
 
+    def statuses(self) -> dict[str, str]:
+        result = {name: mutation.status for name, mutation in self._mutations.items()}
+        for name, query in self._queries.items():
+            if query.task is not None:
+                result[name] = "loading" if query.result is MISSING else "refetching"
+            elif query.error is not None:
+                result[name] = "error"
+            else:
+                result[name] = "idle" if query.result is MISSING else "success"
+        return result
+
     def retry_query(self, name: str) -> None:
         query = self._queries.get(name)
         if query is not None and query.error is not None and query.task is None:
