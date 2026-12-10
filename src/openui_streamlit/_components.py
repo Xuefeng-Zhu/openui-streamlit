@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import inspect
+from collections import Counter
 from collections.abc import Callable, Mapping
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any
@@ -185,9 +186,13 @@ def carousel(context: ComponentContext, props: Props) -> None:
     if not slides:
         return
     labels = [f"Page {index + 1}" for index in range(len(slides))]
-    for index, (pane, slide) in enumerate(zip(st.tabs(labels), slides, strict=True)):
+    occurrences: Counter[str] = Counter()
+    for pane, slide in zip(st.tabs(labels), slides, strict=True):
         with pane, st.container(border=True):
-            context.children(slide, slot=f"slide:{index}")
+            for node, child in context.child_contexts(
+                slide, slot="slides", occurrences=occurrences
+            ):
+                child.draw(node)
 
 
 @component("Text", "BoldText", "Label", "IconText", "ImageText", "ImageTextLarge")

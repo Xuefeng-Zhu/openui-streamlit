@@ -74,9 +74,9 @@ class ComponentContext:
         return self._view.widget_key(self._path, part, preview=self.disabled)
 
     def child_contexts(
-        self, value: Any, *, slot: str
+        self, value: Any, *, slot: str, occurrences: Counter[str] | None = None
     ) -> Iterator[tuple[Element, ComponentContext]]:
-        counts: Counter[str] = Counter()
+        counts = Counter() if occurrences is None else occurrences
         for node in elements(value):
             identity = node.component_id or node.statement_id or node.type
             occurrence = counts[identity]

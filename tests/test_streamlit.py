@@ -1,5 +1,6 @@
 """Exercise OpenUI through real widgets and Streamlit reruns without a browser."""
 
+import asyncio
 import json
 from copy import deepcopy
 
@@ -100,13 +101,20 @@ def test_level_two_streamlit_widgets(case, library):
 
 def test_progressive_dashboard_finalizes_then_runs_queries(monkeypatch):
     seen_buttons = []
+    seen_text = []
     button = st.button
+    markdown = st.markdown
 
-    def observe(label, **kwargs):
-        seen_buttons.append((label, kwargs["disabled"] if "disabled" in kwargs else False))
+    def observe_button(label, **kwargs):
+        seen_buttons.append((label, kwargs.get("disabled", False)))
         return button(label, **kwargs)
 
-    monkeypatch.setattr(st, "button", observe)
+    def observe_markdown(body, **kwargs):
+        seen_text.append((len(st.session_state.progress), body))
+        return markdown(body, **kwargs)
+
+    monkeypatch.setattr(st, "button", observe_button)
+    monkeypatch.setattr(st, "markdown", observe_markdown)
     app = _app("""
 import streamlit as st
 from openui_streamlit import stream
@@ -118,7 +126,8 @@ parts = [
     'go = Button("Acknowledge")\\n',
     'chart = BarChart(["Mon", "Tue"], [Series("Tickets", data.counts)])\\n',
     'data = Query("tickets", {}, {counts: [0, 0]})\\n',
-    'later = TextContent("Tickets today")',
+    'later = TextContent("Tickets',
+    ' today")',
 ]
 
 async def chunks():
@@ -136,15 +145,22 @@ st.session_state.runtime = stream(chunks(), key="dashboard", tools={"tickets": t
     assert not app.error
     assert app.subheader[0].value == "Operations"
     assert any(el.value == "Tickets today" for el in app.markdown)
+    assert seen_text[0] == (5, "Tickets")
     assert app.get("arrow_vega_lite_chart") or app.get("vega_lite_chart")
     assert ("Acknowledge", True) in seen_buttons
     assert seen_buttons[-1] == ("Acknowledge", False)
     runtime = app.session_state.runtime
     source = "".join(app.session_state.progress)
     assert runtime.source == source
-    batch = Runtime(runtime.library)
-    batch.load(source)
-    assert runtime.program == batch.program
+
+    async def batch_render():
+        batch = Runtime(runtime.library, tools={"tickets": lambda args: {"counts": [2, 5]}})
+        batch.load(source)
+        batch.start()
+        await batch.wait_idle()
+        return batch.frame
+
+    assert runtime.frame == asyncio.run(batch_render())
     assert runtime.tool_statuses() == {"data": "success"}
 
 
@@ -207,6 +223,52 @@ reset = Button("Reset", @Reset($note))
     assert app.session_state.runtime.state == {"$note": "default"}
 
 
+def test_carousel_child_keys_survive_a_late_slide():
+    app = _app("""
+import streamlit as st
+from openui_streamlit import render
+
+render(st.session_state.source, key="carousel")
+""")
+    app.session_state.source = """
+root = Carousel([late, slide, slide])
+slide = [Buttons([choice])]
+choice = Button("Keep going")
+"""
+    app.run()
+    assert not app.exception and not app.error
+    keys = [button.key for button in app.button]
+    assert len(set(keys)) == 2
+    app.session_state.source += '\nlate = [TextContent("New slide")]'
+    app.run()
+    assert not app.exception and not app.error
+    assert len(app.tabs) == 3
+    assert [button.key for button in app.button] == keys
+
+
+def test_range_slider_edits_and_resets_bound_values():
+    app = _app("""
+import streamlit as st
+from openui_streamlit import render
+
+st.session_state.runtime = render('''
+$window = [2, 7]
+root = Stack([slider, reset])
+slider = Slider("window", "discrete", 0, 10, 1, null, "Window", null, $window)
+reset = Button("Reset", @Reset($window))
+''', key="slider")
+""").run()
+    assert not app.exception and not app.error
+    assert app.slider[0].value == (2, 7)
+    app.slider[0].set_value((3.0, 8.0)).run()
+    assert not app.exception
+    assert app.session_state.runtime.state == {"$window": [3, 8]}
+    app.button[0].click().run()
+    assert not app.exception
+    assert app.slider[0].value == (2, 7)
+    assert app.session_state.runtime.state == {"$window": [2, 7]}
+
+
 def test_query_errors_can_retry():
     app = _app("""
 import streamlit as st
@@ -228,7 +290,9 @@ data = Query("fetch", {}, {value: "Waiting"})
     assert app.error[0].value == "Offline"
     assert app.markdown[0].value == "Waiting"
     assert app.session_state.runtime.tool_statuses() == {"data": "error"}
-    app.button[0].click().run()
+    retry = app.button[0]
+    assert retry.label == "Retry data"
+    retry.click().run()
     assert not app.error
     assert app.markdown[0].value == "Available"
     assert app.session_state.runtime.tool_statuses() == {"data": "success"}
