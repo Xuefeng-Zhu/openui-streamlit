@@ -8,6 +8,7 @@ import math
 from collections.abc import Callable, Mapping
 from copy import deepcopy
 from dataclasses import dataclass
+from time import monotonic
 from typing import Any, Protocol
 
 from .evaluation import Context, Evaluator
@@ -59,6 +60,7 @@ class _Query:
     result: Any = MISSING
     task: asyncio.Task[None] | None = None
     timer: asyncio.TimerHandle | None = None
+    refresh_at: float | None = None
     error: OpenUIError | None = None
 
 
@@ -94,6 +96,7 @@ class ToolManager:
         self._mutations: dict[str, _Mutation] = {}
         self._loop: asyncio.AbstractEventLoop | None = None
         self._tasks: set[asyncio.Task[Any]] = set()
+        self._schedule_timers = True
 
     def load(self, program: Program) -> None:
         self.program = program
@@ -118,9 +121,23 @@ class ToolManager:
                 query.error = None
         self._queries, self._mutations = queries, mutations
 
-    def start(self) -> None:
+    def start(self, *, schedule_timers: bool = True) -> None:
         self._loop = asyncio.get_running_loop()
-        self.refresh()
+        self._schedule_timers = schedule_timers
+        now = monotonic()
+        due = tuple(
+            name for name, query in self._queries.items()
+            if query.refresh_at is not None and query.refresh_at <= now
+        )
+        for name in due:
+            if self._queries[name].refresh_at is not None:
+                self.refresh(force=name)
+        if not due:
+            self.refresh()
+
+    def refresh_in(self) -> float | None:
+        deadlines = [query.refresh_at for query in self._queries.values() if query.refresh_at is not None]
+        return max(0.0, min(deadlines) - monotonic()) if deadlines else None
 
     async def wait_idle(self) -> None:
         """Wait for current fetches, including work started by their completions."""
@@ -247,6 +264,7 @@ class ToolManager:
 
     @staticmethod
     def _cancel_query(query: _Query) -> None:
+        query.refresh_at = None
         if query.task:
             query.task.cancel()
             query.task = None
@@ -292,7 +310,9 @@ class ToolManager:
             refresh = self.evaluator().value(query.expr.args[3], Context(name, stack=(name,)))
             interval = number(refresh)
             if interval > 0 and math.isfinite(interval):
-                query.timer = self._loop.call_later(interval, self._refresh_one, name)
+                query.refresh_at = monotonic() + interval
+                if self._schedule_timers:
+                    query.timer = self._loop.call_later(interval, self._refresh_one, name)
         self.refresh()
         self.publish()
 

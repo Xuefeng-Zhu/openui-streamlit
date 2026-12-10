@@ -585,6 +585,11 @@ class StreamingParser:
         self._rejected: list[Rejection] = []
         self._finished: Program | None = None
 
+    @property
+    def source(self) -> str:
+        """Return the original accumulated text, including framing and comments."""
+        return self._source
+
     def push(self, chunk: str, *, final: bool = False) -> Program:
         if self._finished is not None:
             self._finished = None

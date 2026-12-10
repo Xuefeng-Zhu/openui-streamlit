@@ -10,11 +10,11 @@ from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field, replace
 from functools import lru_cache
 from typing import Any
-from urllib.parse import urlsplit
 
 import streamlit as st
 
-from ._components import COMPONENTS
+from ._components import COMPONENTS, web_url
+from ._data import DATA_COMPONENTS
 from ._inputs import FORM_COMPONENTS, fields_in
 from .lang import Action, ActionStep, Element, Field, Frame, LibrarySpec, Runtime, StreamingParser
 from .lang.syntax import Kind
@@ -23,19 +23,8 @@ from .tools import PythonTools, Tools
 
 ActionHandler = Callable[[dict[str, Any]], Any]
 Path = tuple[tuple[str, str, int], ...]
-RENDERERS = {**COMPONENTS, **FORM_COMPONENTS}
-
-
-def web_url(value: Any) -> str | None:
-    if not isinstance(value, str) or any(ch.isspace() or ord(ch) < 32 for ch in value):
-        return None
-    try:
-        parsed = urlsplit(value)
-        if parsed.scheme in ("http", "https") and parsed.hostname:
-            return value
-    except ValueError:
-        pass
-    return None
+RENDERERS = {**COMPONENTS, **FORM_COMPONENTS, **DATA_COMPONENTS}
+LINK_BUTTON_CALLBACKS = "on_click" in inspect.signature(st.link_button).parameters
 
 
 def elements(value: Any) -> Iterator[Element]:
@@ -119,6 +108,7 @@ class ComponentContext:
         *,
         primary: bool = True,
         part: str = "button",
+        before: Callable[[], None] | None = None,
     ) -> None:
         if action is None:
             action = Action((ActionStep("ToAssistant", (label,)),))
@@ -130,9 +120,6 @@ class ComponentContext:
                 is_link, url = True, web_url(step.args[0])
         if isinstance(action, dict) and action.get("type") == "open_url":
             is_link, url = True, web_url(action.get("url", (action.get("params") or {}).get("url")))
-        if is_link and url is not None:
-            st.link_button(label, url, disabled=self.disabled)
-            return
 
         validates = primary and self.form is not None
         if validates and isinstance(action, Action):
@@ -144,16 +131,32 @@ class ComponentContext:
         )
 
         async def dispatch() -> None:
+            if before is not None:
+                before()
             await self.runtime.dispatch(
-                action, form=self.form, fields=self.fields, validate=validates, on_event=self._event
+                action,
+                form=self.form,
+                fields=self.fields,
+                validate=validates,
+                on_event=lambda event: self._event(event, show_link=not is_link),
             )
+
+        if is_link and url is not None:
+            options = {}
+            if LINK_BUTTON_CALLBACKS:
+                options["key"] = self.widget_key(part)
+                if not self.disabled:
+                    options["on_click"] = self._view.pending.append
+                    options["args"] = (dispatch,)
+            st.link_button(label, url, disabled=self.disabled, **options)
+            return
 
         st.button(
             label,
             key=self.widget_key(part),
             type="primary" if primary else "secondary",
             disabled=self.disabled or blocked or is_link,
-            on_click=None if self.disabled else self._view.pending.append,
+            on_click=None if self.disabled or is_link else self._view.pending.append,
             args=(dispatch,),
         )
 
@@ -163,12 +166,12 @@ class ComponentContext:
             return statement is not None and statement.kind == Kind.MUTATION
         return step.name not in {"Set", "Reset", "OpenUrl"}
 
-    def _event(self, event: dict[str, Any]) -> Any:
+    def _event(self, event: dict[str, Any], *, show_link: bool) -> Any:
         if event["type"] == "open_url":
             url = web_url(event["params"].get("url"))
             if url is None:
                 return None
-            if url not in self._view.links:
+            if show_link and url not in self._view.links:
                 self._view.links.append(url)
         handler = self._handler if self._handler is not None else self.runtime.on_event
         return handler(event) if handler is not None else None
@@ -234,7 +237,7 @@ def _finish(body, context: ComponentContext) -> None:
 
         unsubscribe = runtime.subscribe(publish)
         try:
-            runtime.start()
+            runtime.start(schedule_timers=False)
             for operation in pending:
                 result = operation()
                 if inspect.isawaitable(result):
@@ -266,6 +269,22 @@ def _finish(body, context: ComponentContext) -> None:
                 st.caption(f"{name} · Complete")
         for url in view.links:
             st.link_button("Open link", url)
+    delay = runtime.query_refresh_in()
+    if delay is not None:
+        _schedule_refresh(runtime, delay)
+
+
+def _schedule_refresh(runtime: Runtime, delay: float) -> None:
+    mounted = False
+
+    @st.fragment(run_every=max(delay, 0.05))
+    def refresh() -> None:
+        nonlocal mounted
+        if mounted and runtime.query_refresh_in() == 0:
+            st.rerun()
+        mounted = True
+
+    refresh()
 
 
 def render(
@@ -311,6 +330,6 @@ def stream(
         if previous is None or (frame.root, frame.state) != (previous.root, previous.state):
             _draw(body, context, frame, preview=True)
             previous = frame
-    runtime.load(parser.end())
+    runtime.load(parser.end(), source=parser.source)
     _finish(body, context)
     return runtime

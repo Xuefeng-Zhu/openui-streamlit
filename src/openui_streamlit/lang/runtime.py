@@ -155,13 +155,13 @@ class Runtime:
             return deepcopy(self._state.get(value.name))
         return value
 
-    def load(self, program: Program | str) -> Frame:
+    def load(self, program: Program | str, *, source: str | None = None) -> Frame:
         """Load or update the program and evaluate it against the existing state."""
         if isinstance(program, str):
             self._source = program
             program = parse(program, self.library)
         else:
-            self._source = None
+            self._source = source
         if self.program.final and not program.final:
             self._render_error = None
             self._publish_errors(())
@@ -198,10 +198,14 @@ class Runtime:
             return self.load(replace(program, diagnostics=diagnostics))
         return self.load(source)
 
-    def start(self) -> Frame:
+    def start(self, *, schedule_timers: bool = True) -> Frame:
         """Enable tool execution on the running asyncio loop."""
-        self._tools.start()
+        self._tools.start(schedule_timers=schedule_timers)
         return self._render()
+
+    def query_refresh_in(self) -> float | None:
+        """Return seconds until the next refresh, if a tool has an active interval."""
+        return self._tools.refresh_in()
 
     async def wait_idle(self, *, include_events: bool = False) -> None:
         """Wait for queries and, optionally, asynchronous host event handlers."""

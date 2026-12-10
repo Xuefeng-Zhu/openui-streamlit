@@ -2,11 +2,16 @@
 
 from __future__ import annotations
 
+import inspect
 from collections.abc import Callable, Mapping
+from dataclasses import replace
 from typing import TYPE_CHECKING, Any
+from urllib.parse import urlsplit
 
 import streamlit as st
+from streamlit.errors import StreamlitAPIException
 
+from .lang import Action, ActionStep, Binding, Element
 from .lang.values import string
 
 if TYPE_CHECKING:
@@ -15,6 +20,22 @@ if TYPE_CHECKING:
 Props = Mapping[str, Any]
 Renderer = Callable[["ComponentContext", Props], None]
 COMPONENTS: dict[str, Renderer] = {}
+
+
+def web_url(value: Any) -> str | None:
+    if not isinstance(value, str) or any(ch.isspace() or ord(ch) < 32 for ch in value):
+        return None
+    try:
+        parsed = urlsplit(value)
+        if parsed.scheme in ("http", "https") and parsed.hostname:
+            return value
+    except ValueError:
+        pass
+    return None
+
+
+def _plain_markdown(value: str) -> str:
+    return "".join(f"\\{char}" if char in r"\[]*_`!" else char for char in value)
 
 
 def component(*names: str):
@@ -84,3 +105,331 @@ def buttons(context: ComponentContext, props: Props) -> None:
     layout(
         context, props.get("buttons"), slot="buttons", row=props.get("direction", "row") == "row"
     )
+
+
+@component("Callout", "TextCallout")
+def callout(context: ComponentContext, props: Props) -> None:
+    if context.read(props.get("visible", True)) is False:
+        return
+    title, description = props.get("title"), props.get("description")
+    message = "\n\n".join(text for text in (f"**{title}**" if title else "", description) if text)
+    if message:
+        {
+            "error": st.error,
+            "danger": st.error,
+            "warning": st.warning,
+            "success": st.success,
+        }.get(props.get("variant"), st.info)(message)
+
+
+def _image(src: Any, alt: Any = None) -> None:
+    if url := web_url(src):
+        st.image(url, caption=alt or None)
+    elif alt:
+        st.caption(alt)
+
+
+@component("Image", "ImageBlock")
+def image(context: ComponentContext, props: Props) -> None:
+    _image(props.get("src"), props.get("alt"))
+
+
+@component("ImageGallery")
+def gallery(context: ComponentContext, props: Props) -> None:
+    images = props.get("images", ())
+    for offset in range(0, len(images), 3):
+        row = images[offset : offset + 3]
+        for pane, item in zip(st.columns(len(row)), row, strict=True):
+            with pane:
+                _image(item.get("src"), item.get("alt"))
+                if details := item.get("details"):
+                    st.caption(details)
+
+
+@component("CodeBlock")
+def code(context: ComponentContext, props: Props) -> None:
+    st.code(props.get("codeString", ""), language=props.get("language"))
+
+
+@component("Separator")
+def separator(context: ComponentContext, props: Props) -> None:
+    st.divider()
+
+
+@component("Tabs", "Accordion")
+def panels(context: ComponentContext, props: Props) -> None:
+    items = list(context.child_contexts(props.get("items"), slot="items"))
+    if not items:
+        return
+    labels = [
+        node.props.get("trigger") or node.props.get("value") or "Details" for node, _ in items
+    ]
+    assert context.node is not None
+    if context.node.type == "Tabs":
+        panes = st.tabs(labels)
+    else:
+        panes = [st.expander(label) for label in labels]
+    for container, (node, child) in zip(panes, items, strict=True):
+        with container:
+            child.draw(node)
+
+
+@component("TabItem", "AccordionItem")
+def content(context: ComponentContext, props: Props) -> None:
+    context.children(props.get("content"), slot="content")
+
+
+@component("Carousel")
+def carousel(context: ComponentContext, props: Props) -> None:
+    slides = props.get("children", ())
+    if not slides:
+        return
+    labels = [f"Page {index + 1}" for index in range(len(slides))]
+    for index, (pane, slide) in enumerate(zip(st.tabs(labels), slides, strict=True)):
+        with pane, st.container(border=True):
+            context.children(slide, slot=f"slide:{index}")
+
+
+@component("Text", "BoldText", "Label", "IconText", "ImageText", "ImageTextLarge")
+def text(context: ComponentContext, props: Props) -> None:
+    assert context.node is not None
+    kind = context.node.type
+    value = string(props.get("title", props.get("value", props.get("text"))))
+    subtitle = props.get("subtitle", props.get("subtext"))
+    if kind in {"ImageText", "ImageTextLarge"}:
+        _image(props.get("src"), props.get("alt"))
+    if kind == "IconText":
+        context.children(props.get("icon"), slot="icon")
+    if value:
+        if kind == "BoldText" or props.get("bold"):
+            st.markdown(f"**{value}**")
+        else:
+            st.text(value)
+    if subtitle:
+        st.caption(subtitle)
+
+
+@component("Icon")
+def icon(context: ComponentContext, props: Props) -> None:
+    name = string(props.get("name")).lower()
+    material = {
+        "alert-circle": "error",
+        "arrow-down": "arrow_downward",
+        "arrow-up": "arrow_upward",
+        "bar-chart": "bar_chart",
+        "calendar": "calendar_today",
+        "check": "check",
+        "circle-check": "check_circle",
+        "clock": "schedule",
+        "download": "download",
+        "external-link": "open_in_new",
+        "globe": "language",
+        "help-circle": "help",
+        "home": "home",
+        "info": "info",
+        "mail": "mail",
+        "plus": "add",
+        "search": "search",
+        "settings": "settings",
+        "star": "star",
+        "trending-down": "trending_down",
+        "trending-up": "trending_up",
+        "users": "group",
+        "x": "close",
+    }.get(name)
+    if material:
+        st.markdown(f":material/{material}:")
+    elif name:
+        st.caption(name.replace("-", " "))
+
+
+def _tag(value: Any, variant: Any = None) -> None:
+    text = _plain_markdown(string(value))
+    color = {"info": "blue", "success": "green", "warning": "orange", "danger": "red"}.get(
+        variant,
+        "gray",
+    )
+    if text:
+        st.markdown(f":{color}-badge[{text}]")
+
+
+@component("Tag")
+def tag(context: ComponentContext, props: Props) -> None:
+    _tag(props.get("text"), props.get("variant"))
+
+
+@component("TagBlock")
+def tags(context: ComponentContext, props: Props) -> None:
+    labels = [f":gray-badge[{_plain_markdown(string(value))}]" for value in props.get("tags", [])]
+    if labels:
+        st.markdown(" ".join(labels))
+
+
+@component("MetricIndicatorInline", "MetricIndicatorWithStrikethrough", "Metric")
+def metric(context: ComponentContext, props: Props) -> None:
+    trend = props.get("trend") or {}
+    delta = None
+    if isinstance(trend, dict) and trend.get("value") is not None:
+        sign = "-" if trend.get("direction") == "down" else "+"
+        delta = sign + string(abs(trend["value"]))
+    label = props.get("label") or props.get("subtext") or "Value"
+    st.metric(label, string(props.get("value")), delta=delta)
+    if previous := props.get("previousValue"):
+        st.caption(f"Previous · ~~{previous}~~")
+
+
+@component("EntityList")
+def entities(context: ComponentContext, props: Props) -> None:
+    header, footer = props.get("header"), props.get("footer")
+    for row in (header, *props.get("rows", ()), footer):
+        if not isinstance(row, Mapping):
+            continue
+        left, right = st.columns(2)
+        for key, column in (("left", left), ("right", right)):
+            label = string(row.get(key))
+            if row is header or row is footer:
+                column.markdown(f"**{_plain_markdown(label)}**")
+            else:
+                column.text(label)
+
+
+@component("Steps", "ListBlock")
+def listings(context: ComponentContext, props: Props) -> None:
+    assert context.node is not None
+    steps = context.node.type == "Steps"
+    for index, (node, child) in enumerate(context.child_contexts(props.get("items"), slot="items")):
+        item = node.props
+        if steps or props.get("variant", "number") == "number":
+            item = {**item, "title": f"{index + 1}. {item.get('title', '')}"}
+        child.draw(replace(node, props=item))
+
+
+@component(
+    "ListItem",
+    "StepsItem",
+    "SelectItem",
+    "RadioItem",
+    "CheckBoxItem",
+    "SwitchItem",
+    "ChipItem",
+    "OptionCard",
+)
+def item(context: ComponentContext, props: Props) -> None:
+    if graphic := props.get("image"):
+        _image(graphic.get("src"), graphic.get("alt"))
+    context.children(props.get("topContent", props.get("icon")), slot="image")
+    title = props.get("title", props.get("label", props.get("value", props.get("name"))))
+    if title:
+        st.markdown(f"**{_plain_markdown(title)}**")
+    if subtitle := props.get("subtitle", props.get("details", props.get("description"))):
+        st.caption(subtitle)
+    if action := props.get("action"):
+        context.button(props.get("actionLabel") or title or "Open", action, primary=False)
+
+
+@component("FollowUpBlock")
+def followups(context: ComponentContext, props: Props) -> None:
+    context.children(props.get("items"), slot="items")
+
+
+@component(
+    "SnippetCardItem", "OverviewCardItem", "ContextCardItem", "CompositeCardItem", "VisualCardItem"
+)
+def card_item(context: ComponentContext, props: Props) -> None:
+    with st.container(border=True):
+        _image(props.get("bgImageSrc"), props.get("bgImageAlt"))
+        for slot in ("lhs", "rhs", "top", "bottom", "header", "title", "body", "tag"):
+            entry = props.get(slot)
+            if isinstance(entry, str):
+                st.markdown(f"**{_plain_markdown(entry)}**" if slot == "title" else entry)
+            else:
+                context.children(entry, slot=slot)
+        for key, entry in props.get("footer", {}).items():
+            context.children(entry, slot=f"footer:{key}")
+
+
+@component(
+    "SnippetCardBlock",
+    "OverviewCardBlock",
+    "ContextCardBlock",
+    "CompositeCardBlock",
+    "VisualCardBlock",
+)
+def cards(context: ComponentContext, props: Props) -> None:
+    items = list(context.child_contexts(props.get("items"), slot="items"))
+    carousel = props.get("layout") == "carousel"
+    if carousel and items:
+        containers = st.tabs([f"Card {index + 1}" for index in range(len(items))])
+    else:
+        containers = [
+            column
+            for offset in range(0, len(items), 3)
+            for column in st.columns(min(3, len(items) - offset))
+        ]
+    for index, (column, (node, child)) in enumerate(zip(containers, items, strict=True)):
+        with column:
+            child.draw(node)
+            if action := props.get("action"):
+                child.button("View details", _item_action(action, node, index), primary=False)
+
+
+def _item_action(action: Any, node: Element, index: int) -> Any:
+    if not isinstance(action, Action):
+        return action
+    props = node.props
+    title = props.get("title", props.get("top", props.get("header", props.get("body"))))
+    if isinstance(title, Element):
+        title = title.props.get("title", title.props.get("text", title.props.get("value")))
+    details = {"itemIndex": index, "itemId": props.get("id"), "itemTitle": title}
+    details = {key: value for key, value in details.items() if value is not None}
+    steps = []
+    for step in action.steps:
+        if step.name == "ToAssistant":
+            existing = step.args[1] if len(step.args) > 1 else {}
+            existing = dict(existing) if isinstance(existing, Mapping) else {"context": existing}
+            step = ActionStep(step.name, (step.args[0], {**existing, **details}), step.params)
+        steps.append(step)
+    return Action(tuple(steps))
+
+
+@component("Modal")
+def modal(context: ComponentContext, props: Props) -> None:
+    binding = props.get("open")
+    if context.read(binding) is not True:
+        return
+    title = props.get("title") or "Details"
+    # Native dialog widgets rerun a fragment. Re-enter the main script so
+    # actions inside the dialog can also update the rest of the OpenUI frame.
+    drawn = False
+    dismissed_key = context.widget_key("dismissed")
+    if st.session_state.get(dismissed_key):
+        return
+
+    def dismiss() -> None:
+        if isinstance(binding, Binding):
+            context.runtime.set_state(binding.name, False)
+        else:
+            st.session_state[dismissed_key] = True
+
+    def draw() -> None:
+        nonlocal drawn
+        if drawn:
+            st.rerun()
+        drawn = True
+        context.children(props.get("children"), slot="children")
+        st.button(
+            "Close", key=context.widget_key("close"), on_click=dismiss, disabled=context.disabled
+        )
+
+    if not context.disabled:
+        options = {"width": "large" if props.get("size") == "lg" else "small"}
+        if "on_dismiss" in inspect.signature(st.dialog).parameters:
+            options["on_dismiss"] = dismiss
+        try:
+            st.dialog(title, **options)(draw)()
+            return
+        except StreamlitAPIException as error:
+            if "only one dialog" not in str(error).lower():
+                raise
+    with st.expander(title, expanded=True):
+        draw()
