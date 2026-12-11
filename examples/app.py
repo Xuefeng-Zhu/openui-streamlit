@@ -1,13 +1,19 @@
 """Run with `streamlit run examples/app.py`."""
 
 import json
+import os
+from collections import ChainMap
+from collections.abc import Mapping
 from pathlib import Path
 from time import sleep
 from typing import TypedDict
 
 import streamlit as st
 
-from openui_streamlit import chat, prompt, render, stream
+from openui_streamlit import LLM, chat, prompt, render, stream
+
+DEMO_BASE_URL = "https://api.mistral.ai/v1"
+DEMO_MODEL = "zai-glm-5-3-flash"
 
 RECORDINGS = {
     "Model replay · Shipment hubs": "replays/nebius-shipments.replay.json",
@@ -15,9 +21,14 @@ RECORDINGS = {
 }
 
 LIVE_PROMPTS = {
-    "dashboard": "Build a compact fulfillment dashboard. Put a bar chart and a table directly "
-    "in the root Stack. Show three hubs' sample order volumes in both: Oakland 512, Reno 428, "
-    "and Portland 344. Use those values directly.",
+    "dashboard": "Build a compact fulfillment dashboard. The root Stack should reference these "
+    "sections in this order: three KPI cards in a row (Shipped 1,284, On time 97.4%, Backlog 42), "
+    "a 200px grouped BarChart and then a table. Both the chart and table show hub order volumes "
+    "using direct values: Oakland 512, Reno 428, Portland 344. Define these sections in that "
+    "order so they can render as they stream. Then add a draft handoff Form with a single "
+    'TextArea labeled "Draft handoff note" and no submit button. Finish with a button named '
+    '"Show the Reno shift checklist" using @ToAssistant("Show the Reno shift checklist"). '
+    "On follow-up, show 07:30 capacity, 07:45 manifest, and 08:00 carrier.",
     "form": "Build a handoff form with a required note of at least 10 characters, an optional "
     "email validated as email, and a button that sends the handoff details to the assistant "
     'without calling a tool. The email field can use Input("email", "name@example.com", "email", '
@@ -26,6 +37,8 @@ LIVE_PROMPTS = {
     "coastal or inland, and show the result as a table with Hub, Shipments, and On-time columns "
     "using the query rows.",
 }
+EDIT_PROMPT = "Change only the existing bar chart to a line chart using the same data and axes. " \
+    "Return only the updated chart statement."
 
 
 class Hub(TypedDict):
@@ -73,6 +86,19 @@ async def save_handoff(region: str, note: str) -> SavedHandoff:
 TOOLS = {"load_shipments": load_shipments, "save_handoff": save_handoff}
 
 
+def live_llm(settings: Mapping[str, str]) -> LLM:
+    base_url = settings.get("OPENUI_BASE_URL") or DEMO_BASE_URL
+    model = settings.get("OPENUI_MODEL") or DEMO_MODEL
+    glm_flash = base_url.rstrip("/") == DEMO_BASE_URL and model == DEMO_MODEL
+    return LLM(
+        base_url=base_url,
+        model=model,
+        api_key=settings.get("OPENUI_API_KEY"),
+        max_tokens=8192,
+        reasoning_effort="low" if glm_flash else None,
+    )
+
+
 def on_action(event):
     if event["type"] == "continue_conversation":
         st.session_state.turns.append(event["humanFriendlyMessage"])
@@ -86,10 +112,16 @@ def main():
     with st.sidebar.expander("System prompt"):
         st.code(prompt(tools=TOOLS), language=None)
     if mode == "Live LLM":
+        try:
+            secrets = dict(st.secrets)
+        except FileNotFoundError:
+            secrets = {}
+        llm = live_llm(ChainMap(os.environ, secrets))
+        st.sidebar.caption(f"Live model · {llm.model}")
         with st.sidebar.expander("Example prompts"):
             for question in LIVE_PROMPTS.values():
                 st.text(question)
-        chat(key="fulfillment", tools=TOOLS)
+        chat(key="fulfillment", llm=llm, tools=TOOLS)
         return
 
     selected = st.sidebar.selectbox("Recording", list(RECORDINGS))

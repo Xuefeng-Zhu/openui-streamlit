@@ -37,21 +37,29 @@ streamlit run examples/app.py
 data. Change the region, enter a handoff note, and save it to try a query, form
 validation, and a mutation. The replay needs no API credentials.
 
-**Live LLM** uses the same Python tools and generates fresh answers. Say what
+### Live mode
+
+**Live LLM** uses Mistral's GLM Flash demo model with the same Python tools. Say what
 you want to see in the chat input. Fill a generated form and use a follow-up
 button to send its values back to the model. Use **Edit this answer** for local
 changes to an existing answer. A failed request offers a retry, while any
 completed answer remains interactive. The sidebar's **System prompt** shows
 the instructions sent for new answers.
 
-Set these values in the environment or in `.streamlit/secrets.toml`.
-Environment variables take precedence.
+Set your Mistral API key and run the example, then select **Live LLM**.
+The example defaults to the endpoint and model shown below. You can also set
+these values in `.streamlit/secrets.toml`. Environment variables take precedence.
 
-| Setting | Default |
-| --- | --- |
-| `OPENUI_BASE_URL` | `https://api.tokenfactory.nebius.com/v1/` |
-| `OPENUI_API_KEY` | Optional for endpoints that accept unauthenticated requests |
-| `OPENUI_MODEL` | `Qwen/Qwen3-30B-A3B-Instruct-2507` |
+```sh
+export OPENUI_BASE_URL=https://api.mistral.ai/v1
+export OPENUI_MODEL=zai-glm-5-3-flash
+export OPENUI_API_KEY=your-mistral-api-key
+streamlit run examples/app.py
+```
+
+For Nebius, set `OPENUI_BASE_URL=https://api.tokenfactory.nebius.com/v1`,
+`OPENUI_MODEL=Qwen/Qwen3-30B-A3B-Instruct-2507`, and your Nebius API key.
+The **Recording** menu includes the earlier Nebius response for offline use.
 
 For your own live chat, call `openui_streamlit.chat(key="my-chat", tools=my_tools)`.
 Pass `llm=LLM(base_url=..., api_key=..., model=...)` to configure a client
