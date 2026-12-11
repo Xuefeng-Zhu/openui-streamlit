@@ -52,6 +52,9 @@ def serialize(
                     return name
             return call
         if isinstance(item, Binding):
+            if item.setter is not None:
+                scope = {name: val for name, val in item.setter.locals.items() if name != "$value"}
+                return f"{item.name} = {expression(item.setter.expr, scope)}"
             return item.name
         if isinstance(item, Deferred):
             return expression(item.expr, item.locals)

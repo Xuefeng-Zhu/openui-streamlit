@@ -243,6 +243,10 @@ class Runtime:
         """Use the current host's tools for subsequent calls."""
         self._tools.provider = provider
 
+    def set_functions(self, functions: Mapping[str, Function] | None) -> None:
+        """Update function implementations for subsequent evaluations."""
+        self._functions = dict(functions or {})
+
     @property
     def on_event(self) -> Callable[[dict[str, Any]], Any] | None:
         return self._on_event
@@ -379,7 +383,13 @@ class Runtime:
         """Store a native field edit and update its binding, if it has one."""
         self.validate_form([field], form=form, partial=True, override={field.name: value})
         if isinstance(field.value, Binding):
-            return self.set_state(field.value.name, value)
+            binding = field.value
+            if binding.setter is not None:
+                evaluator = self._evaluator()
+                setter = replace(binding.setter, locals={**binding.setter.locals, "$value": value})
+                value = evaluator.deferred(setter)
+                self._event_errors = tuple(evaluator.errors)
+            return self.set_state(binding.name, None if value is MISSING else value)
         fields = self._forms.setdefault(form, {})
         fields[field.name] = {"value": deepcopy(value), "componentType": field.component_type}
         return self._render()

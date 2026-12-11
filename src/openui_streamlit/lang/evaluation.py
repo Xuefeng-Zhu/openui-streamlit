@@ -52,6 +52,9 @@ class Context:
     def child(self, name: str | int) -> Context:
         return replace(self, path=path_at(self.path, name))
 
+    def defer(self, expr: Expr) -> Deferred:
+        return Deferred(expr, self.statement_id, dict(self.locals), self.stack)
+
 
 class Evaluator:
     def __init__(
@@ -208,7 +211,8 @@ class Evaluator:
             if key in signature.bindable and (
                 (isinstance(prop, Ref) and prop.name.startswith("$")) or isinstance(prop, Assign)
             ):
-                props[key] = Binding(prop.name)
+                setter = prop_ctx.defer(prop.value) if isinstance(prop, Assign) else None
+                props[key] = Binding(prop.name, setter)
                 continue
             value = MISSING
             if prop is not None:
@@ -316,8 +320,7 @@ class Evaluator:
             if name == "Set":
                 if len(args) < 2:
                     return None
-                deferred = Deferred(args[1], ctx.statement_id, dict(ctx.locals), ctx.stack)
-                return Action((ActionStep(name, (*names, deferred)),))
+                return Action((ActionStep(name, (*names, ctx.defer(args[1]))),))
             return Action((ActionStep(name, names),))
         values = tuple(_null(self.value(arg, ctx)) for arg in args[:2])
         if not values:

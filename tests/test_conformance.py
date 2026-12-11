@@ -143,3 +143,47 @@ def test_fixtures_match_upstream():
         }
 
     assert contents(FIXTURES) == contents(upstream)
+
+
+def test_streaming_runtime_defers_state_names_at_every_chunk_boundary(library):
+    for source in (
+        'root = Stack([Input("region", null, null, null, $region), TextContent("" + $region)])',
+        'root = TextContent("" + region)\nregion = $region',
+    ):
+        batch = lang.Runtime(library).load(source)
+        assert batch.state == {"$region": None}
+        for split in range(len(source) + 1):
+            parser = lang.StreamingParser(library)
+            runtime = lang.Runtime(library)
+            runtime.load(parser.push(source[:split]))
+            assert runtime.state.keys() <= batch.state.keys(), source[:split]
+            runtime.load(parser.push(source[split:]))
+            assert runtime.load(parser.end()).summary() == batch.summary()
+
+
+def test_streaming_keeps_earlier_state_references_when_the_last_token_matches(library):
+    parser = lang.StreamingParser(library)
+    program = parser.push("root = TextContent($reg + $reg")
+    assert program.state_names == ("$reg",)
+
+
+def test_built_in_field_paths_traverse_one_property_at_a_time():
+    frame = lang.Runtime(library_spec()).load("""
+root = Stack([pluck, nested, indexed, missing, sortedNested, sortedIndexed])
+rows = [{name: "first", tags: [{label: "yes"}]}, {name: "second", tags: [{label: "no"}]}]
+pluck = TextContent("" + rows.name)
+nested = TextContent("" + @Count(@Filter(rows, "tags.label", "contains", "yes")))
+indexed = TextContent("" + @Count(@Filter(rows, "tags.0.label", "contains", "yes")))
+missing = TextContent("" + @Count(@Filter(rows, "tags.1.label", "==", null)))
+sortedNested = TextContent("" + @Sort(rows, "tags.label", "asc").name)
+sortedIndexed = TextContent("" + @Sort(rows, "tags.0.label", "asc").name)
+""")
+    assert frame.errors == ()
+    assert [row.props["text"] for row in frame.root.props["children"]] == [
+        "first,second",
+        "0",
+        "1",
+        "2",
+        "first,second",
+        "second,first",
+    ]

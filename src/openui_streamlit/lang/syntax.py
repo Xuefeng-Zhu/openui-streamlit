@@ -486,6 +486,7 @@ class Scan:
     consumed: int
     incomplete: bool
     rejected: list[Rejection]
+    open_state: str | None
 
 
 def scan(source: str, unprefixed: frozenset[str] = frozenset(), *, final: bool = True) -> Scan:
@@ -555,8 +556,18 @@ def scan(source: str, unprefixed: frozenset[str] = frozenset(), *, final: bool =
         line.append(token)
 
     incomplete = bool(brackets or open_string)
+    open_state = None
+    if not final and line:
+        last = line[-1]
+        # A state token ending at the chunk boundary may gain more characters.
+        if (
+            last.kind == "state"
+            and last.end == len(source)
+            and all(token.value != last.value or token.kind != "state" for token in line[:-1])
+        ):
+            open_state = str(last.value)
     line.extend(Token(kind, kind, len(source), len(source)) for kind in reversed(brackets))
     tail = finish(len(source))
     if not final and rejected and rejected[-1].end == len(source):
         rejected.pop()
-    return Scan(statements, tail, consumed, incomplete, rejected)
+    return Scan(statements, tail, consumed, incomplete, rejected, open_state)

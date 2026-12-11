@@ -165,10 +165,7 @@ def access(value: Any, key: Any, *, member: bool = False) -> Any:
 def _field(value: Any, field: str) -> Any:
     if field:
         for key in field.split("."):
-            if isinstance(value, list) and key.isascii() and key.isdigit():
-                value = access(value, number(key))
-            else:
-                value = access(value, key, member=True)
+            value = _property(value, key)
     return value
 
 

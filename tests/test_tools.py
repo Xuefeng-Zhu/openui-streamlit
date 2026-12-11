@@ -7,7 +7,7 @@ from typing import TypedDict
 import pandas as pd
 from streamlit.testing.v1 import AppTest
 
-from openui_streamlit import PythonTools, prompt
+from openui_streamlit import PythonTools, Runtime, library_spec, prompt
 
 
 class ShipmentRow(TypedDict):
@@ -92,3 +92,65 @@ def test_typed_dictionary_tool_results_describe_nested_fields_to_the_model():
     )
     assert 'shipments: `{"rows": [], "count": 0}`' in instructions
     assert "Never write `name: value` or `name=value` inside a call" in instructions
+
+
+QUERY_PAIR = """
+root = Stack([TextContent(first), TextContent(second)])
+first = Query("report", {region: "all", limit: 2}, "First pending")
+second = Query("report", {limit: 2, region: "all"}, "Second pending")
+"""
+
+
+def test_equivalent_queries_share_an_in_flight_call_when_one_subscriber_changes():
+    async def exercise():
+        entered = asyncio.Event()
+        release = asyncio.Event()
+        calls = []
+
+        async def report(args):
+            region = args["region"]
+            calls.append(region)
+            if region == "all":
+                entered.set()
+                await release.wait()
+            return region
+
+        runtime = Runtime(library_spec(), tools={"report": report})
+        runtime.load(QUERY_PAIR)
+        runtime.start()
+        await entered.wait()
+        assert calls == ["all"]
+        assert runtime.tool_statuses() == {"first": "loading", "second": "loading"}
+
+        runtime.apply_patch('first = Query("report", {region: "coastal", limit: 2}, "Pending")')
+        release.set()
+        await runtime.wait_idle()
+        assert runtime.tool_statuses() == {"first": "success", "second": "success"}
+        assert [item.props["text"] for item in runtime.frame.root.props["children"]] == [
+            "coastal",
+            "all",
+        ]
+        assert calls == ["all", "coastal"]
+
+    asyncio.run(exercise())
+
+
+def test_shared_query_failure_is_attributed_to_each_subscriber():
+    async def exercise():
+        calls = []
+
+        async def report(args):
+            calls.append(args)
+            raise ValueError("Report unavailable")
+
+        runtime = Runtime(library_spec(), tools={"report": report})
+        runtime.load(QUERY_PAIR)
+        runtime.start()
+        await runtime.wait_idle()
+        assert len(calls) == 1
+        assert [(issue.statement_id, issue.message) for issue in runtime.frame.errors] == [
+            ("first", "Report unavailable"),
+            ("second", "Report unavailable"),
+        ]
+
+    asyncio.run(exercise())

@@ -509,6 +509,7 @@ def _program(
     incomplete: bool,
     has_text: bool,
     diagnostics: tuple[ParseDiagnostic, ...],
+    open_state: tuple[str, str] | None,
 ) -> Program:
     entry = (
         "root"
@@ -536,7 +537,9 @@ def _program(
         if statement.kind == Kind.STATE:
             state_names[name] = None
         state_names.update(
-            (ref, None) for ref in references(statement.value) if ref.startswith("$")
+            (ref, None)
+            for ref in references(statement.value)
+            if ref.startswith("$") and (name, ref) != open_state
         )
         if statement.kind == Kind.QUERY and isinstance(statement.value, Call):
             query_deps[name], state_reads[name] = _query_reads(statement.value, statements)
@@ -627,8 +630,11 @@ class StreamingParser:
                 if entry.end < frame.consumed:
                     self._rejected.append(absolute)
             current = self._statements.copy()
+            open_state = None
             if frame.tail and (final or not frame.incomplete or frame.tail.name not in current):
                 current[frame.tail.name] = frame.tail
+                if frame.open_state is not None:
+                    open_state = frame.tail.name, frame.open_state
             result = _program(
                 current,
                 self.library,
@@ -636,6 +642,7 @@ class StreamingParser:
                 incomplete=frame.incomplete,
                 has_text=bool(source.strip()),
                 diagnostics=self._diagnostics(rejected),
+                open_state=open_state,
             )
         except RecursionError:
             result = Program(
@@ -684,11 +691,12 @@ def merge(current: str, patch: str, library: LibrarySpec | None = None) -> str:
         if result.tail and (keep_incomplete_tail or not result.incomplete):
             yield result.tail
 
-    updates = _deduplicate(statements(patch, keep_incomplete_tail=False))
+    updates = list(statements(patch, keep_incomplete_tail=False))
     if not updates:
         return current
     merged = _deduplicate(statements(current, keep_incomplete_tail=True))
-    for name, statement in updates.items():
+    for statement in updates:
+        name = statement.name
         if isinstance(statement.value, Literal) and statement.value.value is None:
             merged.pop(name, None)
         else:

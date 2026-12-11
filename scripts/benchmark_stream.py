@@ -70,14 +70,17 @@ def main() -> None:
     parser.add_argument(
         "--late-caption", action="store_true", help="Profile a fixed chart and caption"
     )
+    parser.add_argument(
+        "--nested-card", action="store_true", help="Profile the chart and caption inside a Card"
+    )
     options = parser.parse_args()
     if options.runs < 1:
         parser.error("--runs must be positive")
     if options.delay < 0:
         parser.error("--delay must be non-negative")
-    if options.late_caption:
+    if options.late_caption or options.nested_card:
         for _ in range(options.runs):
-            profile_caption(options.delay)
+            profile_caption(options.delay, nested=options.nested_card)
         return
     runs = [exercise(options.delay) for _ in range(options.runs)]
     stream_seconds, frames, draw_cost, rerun_cost = map(median, zip(*runs, strict=True))
@@ -91,11 +94,17 @@ def main() -> None:
     print(f"Mean preview draw {draw_cost * 1000:.1f} ms, retained rerun {rerun_cost * 1000:.1f} ms")
 
 
-def profile_caption(delay: float = 0) -> None:
-    names = [f"item{i}" for i in range(LINES - 3)]
+def profile_caption(delay: float = 0, *, nested: bool = False) -> None:
+    names = [f"item{i}" for i in range(LINES - (4 if nested else 3))]
+    children = ", ".join(["chart", *names, "caption"])
+    layout = (
+        ["root = Stack([card])", f"card = Card([{children}])"]
+        if nested
+        else [f"root = Stack([{children}])"]
+    )
     prefix = "\n".join(
         [
-            "root = Stack([" + ", ".join(["chart", *names, "caption"]) + "])",
+            *layout,
             'chart = BarChart(["Mon", "Tue"], [Series("Tickets", [2, 5])])',
             *(f'{name} = TextContent("Shipment update {name}")' for name in names),
             'caption = TextContent("Shipment',
@@ -134,7 +143,7 @@ def profile_caption(delay: float = 0) -> None:
             # Give both runs the same preview frames regardless of draw cost.
             stack.enter_context(patch.object(_render, "_PREVIEW_INTERVAL", 0))
             if not retain:
-                stack.enter_context(patch.object(_render, "_preview_leaves", return_value=None))
+                stack.enter_context(patch.object(_render, "_preview_border", return_value=None))
             app.run()
         assert not app.exception and not app.error
         assert len(app.markdown) == len(names) + 1

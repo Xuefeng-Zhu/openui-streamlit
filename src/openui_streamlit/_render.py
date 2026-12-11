@@ -6,18 +6,19 @@ import asyncio
 import inspect
 import json
 from collections import Counter, deque
-from collections.abc import AsyncIterable, Callable, Iterable, Iterator
+from collections.abc import AsyncIterable, Callable, Iterable, Iterator, Mapping
 from contextvars import copy_context
 from dataclasses import asdict, dataclass, field, replace
 from functools import lru_cache
 from queue import Empty, Queue
-from threading import Thread
+from threading import Thread, get_ident
 from time import monotonic
 from typing import Any
 
 import streamlit as st
 from streamlit.delta_generator import DeltaGenerator
-from streamlit.runtime.scriptrunner import add_script_run_ctx
+from streamlit.proto.ForwardMsg_pb2 import ForwardMsg
+from streamlit.runtime.scriptrunner import add_script_run_ctx, get_script_run_ctx
 
 from ._components import COMPONENTS, web_url
 from ._data import DATA_COMPONENTS
@@ -33,6 +34,7 @@ from .lang import (
     LibrarySpec,
     OpenUIError,
     ParseDiagnostic,
+    Program,
     Runtime,
     StreamingParser,
 )
@@ -42,9 +44,10 @@ from .library import Library, library_spec
 from .tools import PythonTools, Tools
 
 ActionHandler = Callable[[dict[str, Any]], Any]
-ErrorHandler = Callable[[OpenUIError | ParseDiagnostic], None]
+Issue = OpenUIError | ParseDiagnostic
+ErrorHandler = Callable[[Issue], None]
+ErrorsHandler = Callable[[tuple[Issue, ...]], None]
 Path = tuple[tuple[str, str, int], ...]
-_RetainedPreview = tuple[list[Element], DeltaGenerator]
 RENDERERS = {**COMPONENTS, **FORM_COMPONENTS, **DATA_COMPONENTS}
 LINK_BUTTON_CALLBACKS = "on_click" in inspect.signature(st.link_button).parameters
 _PREVIEW_INTERVAL = 1 / 30
@@ -85,7 +88,8 @@ class _View:
     pending: list[Callable] = field(default_factory=list)
     links: list[str] = field(default_factory=list)
     preview: int = 0
-    reported: tuple[OpenUIError | ParseDiagnostic, ...] = ()
+    reported: tuple[Issue, ...] = ()
+    reported_list: tuple[Issue, ...] = ()
     requested_source: str | None = None
     navigation: dict[str, Any] = field(default_factory=dict)
     trace: deque[_Preview] = field(default_factory=lambda: deque(maxlen=32))
@@ -292,9 +296,11 @@ def _view(
             supplied.set_tool_provider(PythonTools(tools))
     else:
         spec = library.spec if isinstance(library, Library) else library or _default_library()
+        functions = library.functions if isinstance(library, Library) else None
         if view is None or view.runtime.library != spec:
-            functions = library.functions if isinstance(library, Library) else None
             view = _View(namespace, Runtime(spec, functions=functions))
+        else:
+            view.runtime.set_functions(functions)
         view.runtime.set_tool_provider(PythonTools(tools))
     st.session_state[namespace] = view
     return view
@@ -314,28 +320,137 @@ def _draw(
     return errors
 
 
-_PREVIEW_TEXT = {"TextContent", "MarkDownRenderer"}
-_PREVIEW_STATIC = _PREVIEW_TEXT | {"BarChart", "HorizontalBarChart", "LineChart", "AreaChart"}
+_PREVIEW_SINGLE_ELEMENTS = {
+    "TextContent",
+    "MarkDownRenderer",
+    "BarChart",
+    "HorizontalBarChart",
+    "LineChart",
+    "AreaChart",
+}
+_PreviewValue = Element | str | int | float | bool
 
 
-def _preview_leaves(context: ComponentContext, frame: Frame) -> list[Element] | None:
-    root = frame.root
-    if (
-        isinstance(context._library, Library)
-        or root is None
-        or root.type != "Stack"
-        or root.props.keys() != {"children"}
-    ):
+@dataclass
+class _RetainedPreview:
+    slot: DeltaGenerator
+    path: Path | None = None
+    value: _PreviewValue | None = None
+    state: Mapping[str, Any] | None = None
+    group: DeltaGenerator | None = None
+    border: bool | None = None
+    children: list[_RetainedPreview] = field(default_factory=list)
+
+    def clear(self) -> None:
+        if self.path is not None:
+            self.slot.empty()
+            self.path = None
+            self.value = None
+            self.state = None
+            self.group = None
+            self.border = None
+            self.children.clear()
+
+
+def _preview_border(node: _PreviewValue, *, custom: bool) -> bool | None:
+    if not isinstance(node, Element) or custom:
         return None
-    children = root.props["children"]
-    if (
-        isinstance(children, list)
-        and len(children) > 1
-        and all(isinstance(node, Element) and node.type in _PREVIEW_STATIC for node in children)
-        and children[-1].type in _PREVIEW_TEXT
-    ):
-        return children
+    if node.type == "Stack" and node.props.keys() <= {"children"}:
+        return False
+    if node.type == "Card" and node.props.keys() <= {"children", "variant"}:
+        return node.props.get("variant", "card") != "clear"
     return None
+
+
+def _replace_preview_leaf(
+    draw: Callable[[], None],
+    slot: DeltaGenerator,
+    errors: list[OpenUIError],
+    *,
+    preserve: bool,
+) -> bool:
+    count = len(errors)
+    script = get_script_run_ctx() if preserve else None
+    if script is None:
+        draw()
+        return len(errors) == count
+
+    # Streamlit placeholders publish each call immediately. Hold the replacement
+    # messages until the renderer succeeds so a partial write cannot erase its slot.
+    enqueue = script._enqueue
+    drawing_thread = get_ident()
+    messages: list[ForwardMsg] = []
+
+    def stage(message: ForwardMsg) -> None:
+        if get_ident() == drawing_thread:
+            messages.append(message)
+        else:
+            enqueue(message)
+
+    script._enqueue = stage
+    try:
+        draw()
+    finally:
+        script._enqueue = enqueue
+    if len(errors) != count:
+        return False
+    if not messages:
+        slot.empty()
+    for message in messages:
+        enqueue(message)
+    return True
+
+
+def _draw_retained(
+    retained: _RetainedPreview,
+    context: ComponentContext,
+    node: _PreviewValue,
+    state: Mapping[str, Any],
+    custom_names: frozenset[str],
+) -> None:
+    custom = isinstance(node, Element) and node.type in custom_names
+    border = _preview_border(node, custom=custom)
+    if border is not None and isinstance(node, Element):
+        if retained.group is None or retained.border != border:
+            retained.clear()
+            retained.group = retained.slot.container(border=border)
+            retained.border = border
+        retained.path = context._path
+        children = list(
+            context.child_contexts(node.props.get("children"), slot="children", primitives=True)
+        )
+        for index, (child, child_context) in enumerate(children):
+            if index == len(retained.children):
+                retained.children.append(_RetainedPreview(retained.group.empty()))
+            _draw_retained(retained.children[index], child_context, child, state, custom_names)
+        for removed in retained.children[len(children) :]:
+            removed.clear()
+        return
+
+    single = not isinstance(node, Element) or (not custom and node.type in _PREVIEW_SINGLE_ELEMENTS)
+    same_path = retained.path == context._path
+    if (
+        same_path
+        and not custom
+        and type(retained.value) is type(node)
+        and retained.value == node
+        and (single or retained.state == state)
+    ):
+        return
+
+    def draw() -> None:
+        target = retained.slot if single else retained.slot.container()
+        with target:
+            context.draw(node)
+
+    preserve = same_path and (retained.value is not None or retained.group is not None)
+    success = _replace_preview_leaf(draw, retained.slot, context._errors, preserve=preserve)
+    if success or not preserve:
+        retained.path = context._path
+        retained.value = node if success else None
+        retained.state = state
+        retained.group = retained.border = None
+        retained.children.clear()
 
 
 def _draw_stream_preview(
@@ -344,34 +459,39 @@ def _draw_stream_preview(
     frame: Frame,
     retained: _RetainedPreview | None,
 ) -> tuple[list[OpenUIError], _RetainedPreview | None]:
-    children = _preview_leaves(context, frame)
-    if children is None:
+    root = frame.root
+    factories = context._library.factories if isinstance(context._library, Library) else ()
+    custom_names = frozenset(factories)
+    if (
+        root is None
+        or (retained is None and not root.props.get("children"))
+        or _preview_border(root, custom=root.type in custom_names) is None
+    ):
         return _draw(body, context, frame, preview=True), None
 
     errors: list[OpenUIError] = []
     context._view.preview += 1
-    context = replace(context, disabled=True, _errors=errors)
-    prefix = children[:-1]
-    if retained is not None and retained[0] == prefix:
-        tail = retained[1]
-    else:
-        # The default Stack draws directly into the body container. Reserve
-        # its final delta path for the text renderer so later frames can
-        # replace that element without enqueueing its siblings again.
-        with body.container():
-            for node in prefix:
-                context.draw(node)
-            tail = st.empty()
-    with tail:
-        context.draw(children[-1])
-    return errors, None if errors else (prefix, tail)
+    fields = tuple(fields_in(root, context.runtime))
+    context = replace(context, disabled=True, fields=fields, _errors=errors)
+    ((node, child),) = context.child_contexts(root, slot="root")
+    retained = retained or _RetainedPreview(body)
+    _draw_retained(retained, child, node, frame.state, custom_names)
+    return errors, retained
 
 
 def _loading(statuses: dict[str, str]) -> list[str]:
     return [name for name, status in statuses.items() if status in ("loading", "refetching")]
 
 
-def _finish(body, context: ComponentContext, *, on_error: ErrorHandler | None, debug: bool) -> None:
+def _finish(
+    body,
+    context: ComponentContext,
+    *,
+    on_error: ErrorHandler | None,
+    on_errors: ErrorsHandler | None,
+    debug: bool,
+    interruption: OpenUIError | None = None,
+) -> None:
     runtime = context.runtime
     view = context._view
     status = st.empty()
@@ -425,13 +545,20 @@ def _finish(body, context: ComponentContext, *, on_error: ErrorHandler | None, d
             st.link_button("Open link", url)
     if component_errors:
         frame = replace(frame, errors=(*frame.errors, *component_errors))
-    _inspect(view, frame, on_error=on_error, debug=debug)
+    _inspect(view, frame, debug=debug)
+    current = (*runtime.diagnostics, *frame.errors) if frame.program.final else ()
+    if on_error is not None:
+        for issue in dict.fromkeys(current):
+            if issue not in view.reported:
+                on_error(issue)
+    view.reported = current if on_error is not None else ()
+    _report_errors(view, (*current, interruption) if interruption else current, on_errors)
     delay = runtime.query_refresh_in()
     if delay is not None:
         _schedule_refresh(runtime, delay)
 
 
-def _inspect(view: _View, frame: Frame, *, on_error: ErrorHandler | None, debug: bool) -> None:
+def _inspect(view: _View, frame: Frame, *, debug: bool) -> None:
     runtime = view.runtime
     diagnostics = runtime.diagnostics
     if diagnostics:
@@ -474,14 +601,12 @@ def _inspect(view: _View, frame: Frame, *, on_error: ErrorHandler | None, debug:
                 st.caption(f"Preview frame {selected} · {selected_frame.elapsed:.3f} s")
                 st.code(view.trace_source[: selected_frame.source_length], language=None)
                 st.json(selected_frame.snapshot, expanded=False)
-    if on_error is not None and frame.program.final:
-        current = (*diagnostics, *frame.errors)
-        for issue in dict.fromkeys(current):
-            if issue not in view.reported:
-                on_error(issue)
-        view.reported = current
-    else:
-        view.reported = ()
+
+
+def _report_errors(view: _View, current: tuple[Issue, ...], handler: ErrorsHandler | None) -> None:
+    if handler is not None and current != view.reported_list:
+        handler(current)
+    view.reported_list = current if handler is not None else ()
 
 
 def _schedule_refresh(runtime: Runtime, delay: float) -> None:
@@ -505,10 +630,11 @@ def render(
     tools: Tools | None = None,
     on_action: ActionHandler | None = None,
     on_error: ErrorHandler | None = None,
+    on_errors: ErrorsHandler | None = None,
     debug: bool = False,
     theme: ThemeOverride | None = None,
 ) -> Runtime:
-    """Render a program and return its patchable runtime. Report new final-frame issues."""
+    """Render a program and return its runtime. Notify hosts when final-frame issues change."""
     supplied = source_or_runtime if isinstance(source_or_runtime, Runtime) else None
     view = _view(key, library, tools, supplied)
     if isinstance(source_or_runtime, str) and view.requested_source != source_or_runtime:
@@ -518,7 +644,7 @@ def render(
             view.runtime.load(source_or_runtime)
         view.requested_source = source_or_runtime
     context = ComponentContext(view, library, on_action, (), resolve_theme(theme))
-    _finish(st.empty(), context, on_error=on_error, debug=debug)
+    _finish(st.empty(), context, on_error=on_error, on_errors=on_errors, debug=debug)
     return view.runtime
 
 
@@ -530,6 +656,7 @@ def stream(
     tools: Tools | None = None,
     on_action: ActionHandler | None = None,
     on_error: ErrorHandler | None = None,
+    on_errors: ErrorsHandler | None = None,
     debug: bool = False,
     theme: ThemeOverride | None = None,
 ) -> Runtime:
@@ -542,6 +669,7 @@ def stream(
     preview_context = replace(context, _view=preview)
     body = st.empty()
     previous: Frame | None = None
+    last_drawable: tuple[Program, str] | None = None
     retained: _RetainedPreview | None = None
     view.trace.clear()
     view.trace_source = ""
@@ -550,12 +678,14 @@ def stream(
     next_preview = 0.0
 
     def publish_preview() -> None:
-        nonlocal previous, next_preview, retained
+        nonlocal last_drawable, previous, next_preview, retained
         next_preview = monotonic() + _PREVIEW_INTERVAL
         chunk = "".join(pending)
         pending.clear()
         program = parser.push(chunk)
         frame = preview.runtime.load(program, source=parser.source)
+        if frame.root is not None:
+            last_drawable = program, parser.source
         if previous is None or (frame.root, frame.state) != (previous.root, previous.state):
             errors, retained = _draw_stream_preview(body, preview_context, frame, retained)
             previous = frame
@@ -638,18 +768,34 @@ def stream(
         else:
             consume_sync()
     except (Exception, asyncio.CancelledError) as exc:
+        issue = OpenUIError("stream", "stream-interrupted", str(exc))
         has_final_view = runtime.frame is not None and runtime.program.final
         if pending and not has_final_view:
             publish_preview()
         view.preview = preview.preview
         if has_final_view:
-            _finish(body, context, on_error=on_error, debug=debug)
-        elif previous is not None and previous.root is not None:
+            _finish(
+                body,
+                context,
+                on_error=on_error,
+                on_errors=on_errors,
+                debug=debug,
+                interruption=issue,
+            )
+        elif last_drawable is not None:
+            if preview.runtime.frame is None or preview.runtime.frame.root is None:
+                program, source = last_drawable
+                preview.runtime = runtime.preview()
+                frame = preview.runtime.load(program, source=source)
+                _draw(body, preview_context, frame, preview=True)
+                view.preview = preview.preview
             view.runtime = preview.runtime
         elif runtime.frame is not None:
             _draw(body, context, runtime.frame, preview=True)
+        if not has_final_view:
+            _report_errors(view, (issue,), on_errors)
         if on_error is not None:
-            on_error(OpenUIError("stream", "stream-interrupted", str(exc)))
+            on_error(issue)
         fallback = view.runtime if view.runtime.frame is not None else None
         raise StreamError(str(exc) or type(exc).__name__, fallback) from exc
     view.preview = preview.preview
@@ -657,5 +803,5 @@ def stream(
     view.pending.clear()
     runtime.load(parser.push("".join(pending), final=True), source=parser.source)
     view.requested_source = None
-    _finish(body, context, on_error=on_error, debug=debug)
+    _finish(body, context, on_error=on_error, on_errors=on_errors, debug=debug)
     return runtime

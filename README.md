@@ -123,13 +123,15 @@ never committed. It saves the README screenshots in
 | Extensions | `Library.register`, `Library.function`, and `Library.action` extend the parser and the system prompt |
 | Theming | Native controls follow Streamlit. Chart overrides accept `theme="dark"` or a mapping with `base`, `primaryColor`, `textColor`, or `backgroundColor` |
 | Accessibility | Native field labels and help, named inline validation, status icons and text, table headers, and image alt text or captions |
-| Diagnostics | Positioned parser rejections, an `on_error` callback, and a `debug=True` inspector |
+| Diagnostics | Positioned parser rejections, issue callbacks, and a `debug=True` inspector |
 
 `render` and `stream` return the view's runtime. Call `apply_patch` from a widget
 callback to display the patched program on the next rerun. Pass
 `on_error(issue)` as a callback to receive each new `ParseDiagnostic` or
-`OpenUIError`. The **OpenUI debug** expander shows source, tree, state, tool
-status, and errors.
+`OpenUIError`. Pass `on_errors(issues)` to `render` or `stream` for the
+complete tuple when the issue list changes, including component render errors,
+stream interruptions and an empty tuple after recovery. The **OpenUI debug**
+expander shows source, tree, state, tool status, and errors.
 
 Register a component with `Library.register("ComponentName", props, render=fn)`.
 The function receives `(ctx, props, children)`. Use `ctx.container` for native

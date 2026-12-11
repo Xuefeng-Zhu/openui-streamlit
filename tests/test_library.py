@@ -53,3 +53,45 @@ def test_prompt_explains_each_scope_and_entity_list_number_labels():
     assert "The loop variable is available only inside the third argument" in instructions
     assert "Both fields are strings, even when rightVariant='number'" in instructions
     assert 'right: "" + row.count' in instructions
+
+
+def test_keyed_view_refreshes_same_schema_functions_and_preserves_state_and_queries():
+    calls = []
+
+    def report():
+        calls.append("report")
+        return "Live report"
+
+    app = AppTest.from_string(r"""
+import streamlit as st
+from openui_streamlit import Library, render
+
+use_new_caption = st.toggle("Use new caption")
+library = Library()
+
+@library.function("Caption", params={"type": "object", "properties": {}})
+def caption(args):
+    return "New" if use_new_caption else "Original"
+
+st.session_state.runtime = render(
+    '''root = Stack([TextContent(@Caption()), TextContent(report), field])
+       $note = ""
+       field = FormControl("Note", Input("note", null, null, null, $note))
+       report = Query("report", {}, "Waiting")''',
+    key="report", library=library, tools={"report": st.session_state.report},
+)
+""")
+    app.session_state.report = report
+    app.run()
+    assert not app.exception
+    runtime = app.session_state.runtime
+    assert [item.value for item in app.markdown] == ["Original", "Live report"]
+    app.text_input[0].set_value("Draft note").run()
+
+    app.toggle[0].set_value(True).run()
+    assert not app.exception
+    assert [item.value for item in app.markdown] == ["New", "Live report"]
+    assert app.session_state.runtime is runtime
+    assert runtime.state == {"$note": "Draft note"}
+    assert app.text_input[0].value == "Draft note"
+    assert calls == ["report"]

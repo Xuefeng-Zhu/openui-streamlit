@@ -7,7 +7,7 @@ import inspect
 import math
 from collections.abc import Callable, Mapping
 from copy import deepcopy
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from time import monotonic
 from typing import Any, Protocol
 
@@ -59,9 +59,16 @@ class _Query:
     inputs: dict[str, Any] | None = None
     result: Any = MISSING
     task: asyncio.Task[None] | None = None
+    interval: float = 0
     timer: asyncio.TimerHandle | None = None
     refresh_at: float | None = None
     error: OpenUIError | None = None
+
+
+@dataclass
+class _QueryRequest:
+    inputs: dict[str, Any]
+    subscribers: dict[str, _Query] = field(default_factory=dict)
 
 
 @dataclass
@@ -96,6 +103,7 @@ class ToolManager:
         self._mutations: dict[str, _Mutation] = {}
         self._loop: asyncio.AbstractEventLoop | None = None
         self._tasks: set[asyncio.Task[Any]] = set()
+        self._requests: dict[asyncio.Task[None], _QueryRequest] = {}
         self._schedule_timers = True
 
     def load(self, program: Program) -> None:
@@ -106,8 +114,10 @@ class ToolManager:
                 continue
             if statement.kind == Kind.QUERY:
                 former = self._queries.get(name)
-                if not former or former.expr != statement.value:
+                if not former or former.expr.args[:2] != statement.value.args[:2]:
                     former = _Query(statement.value)
+                else:
+                    former.expr = statement.value
                 queries[name] = former
             elif statement.kind == Kind.MUTATION:
                 previous = self._mutations.get(name)
@@ -116,14 +126,19 @@ class ToolManager:
                 mutations[name] = previous
         for name, query in self._queries.items():
             if not program.final or queries.get(name) is not query:
-                self._cancel_query(query)
+                self._cancel_query(name, query)
                 query.inputs = None
                 query.error = None
         self._queries, self._mutations = queries, mutations
 
     def start(self, *, schedule_timers: bool = True) -> None:
-        self._loop = asyncio.get_running_loop()
+        loop = asyncio.get_running_loop()
+        if loop is not self._loop or not schedule_timers:
+            for query in self._queries.values():
+                self._cancel_timer(query)
+        self._loop = loop
         self._schedule_timers = schedule_timers
+        self.refresh()
         now = monotonic()
         due = tuple(
             name
@@ -133,8 +148,6 @@ class ToolManager:
         for name in due:
             if self._queries[name].refresh_at is not None:
                 self.refresh(force=name)
-        if not due:
-            self.refresh()
 
     def refresh_in(self) -> float | None:
         deadlines = [
@@ -151,8 +164,8 @@ class ToolManager:
 
     async def close(self) -> None:
         self._loop = None
-        for query in self._queries.values():
-            self._cancel_query(query)
+        for name, query in self._queries.items():
+            self._cancel_query(name, query)
             query.inputs = None
         for task in tuple(self._tasks):
             task.cancel()
@@ -231,7 +244,7 @@ class ToolManager:
             if name in self.program.cyclic_queries or any(
                 self._queries[dep].result is MISSING for dep in deps
             ):
-                self._cancel_query(query)
+                self._cancel_query(name, query)
                 query.inputs = None
                 continue
             tool, args = self._invocation(query.expr, name, evaluator)
@@ -242,12 +255,13 @@ class ToolManager:
                 "state": {key: evaluator.state.get(key) for key in state_reads},
                 "queries": {dep: self._queries[dep].result for dep in deps},
             }
-            if force != name and json_equal(inputs, query.inputs):
+            if json_equal(inputs, query.inputs) and (force != name or query.task is not None):
+                if query.task is None:
+                    self._reconcile_refresh(name, query, evaluator)
                 continue
-            self._cancel_query(query)
+            self._cancel_query(name, query)
             query.inputs = deepcopy(inputs)
-            query.task = self._loop.create_task(self._fetch(name, query, tool, args))
-            self._track(query.task)
+            self._subscribe_query(name, query, tool, args)
 
     async def run(self, name: str) -> bool:
         """Schedule a query or await a mutation and report whether the action may continue."""
@@ -284,15 +298,56 @@ class ToolManager:
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
 
-    @staticmethod
-    def _cancel_query(query: _Query) -> None:
+    def _subscribe_query(self, name: str, query: _Query, tool: str, args: dict[str, Any]) -> None:
+        loop, inputs = self._loop, query.inputs
+        assert loop is not None and inputs is not None
+        for task, request in self._requests.items():
+            if task.get_loop() is loop and json_equal(request.inputs, inputs):
+                break
+        else:
+            request = _QueryRequest(inputs)
+            task = loop.create_task(self._fetch(name, request, tool, args))
+            self._requests[task] = request
+            self._track(task)
+        request.subscribers[name] = query
+        query.task = task
+
+    def _cancel_query(self, name: str, query: _Query) -> None:
         query.refresh_at = None
-        if query.task:
-            query.task.cancel()
+        if (task := query.task) is not None:
             query.task = None
+            request = self._requests[task]
+            request.subscribers.pop(name)
+            if not request.subscribers:
+                self._requests.pop(task)
+                task.cancel()
+        self._cancel_timer(query)
+
+    @staticmethod
+    def _cancel_timer(query: _Query) -> None:
         if query.timer:
             query.timer.cancel()
             query.timer = None
+
+    def _reconcile_refresh(self, name: str, query: _Query, evaluator: Evaluator) -> None:
+        interval = 0.0
+        if len(query.expr.args) > 3:
+            value = number(evaluator.value(query.expr.args[3], Context(name, stack=(name,))))
+            if value > 0 and math.isfinite(value):
+                interval = value
+        if interval != query.interval:
+            self._cancel_timer(query)
+            query.refresh_at = None
+            query.interval = interval
+        if not interval:
+            return
+        now = monotonic()
+        if query.refresh_at is None:
+            query.refresh_at = now + interval
+        if self._schedule_timers and query.timer is None and self._loop is not None:
+            query.timer = self._loop.call_later(
+                max(0, query.refresh_at - now), self._refresh_one, name
+            )
 
     @staticmethod
     def _invocation(expr: Call, name: str, evaluator: Evaluator) -> tuple[str, dict[str, Any]]:
@@ -320,21 +375,26 @@ class ToolManager:
             code = exception.code if isinstance(exception, ToolCallError) else "tool-error"
             return None, OpenUIError(source, code, str(exception), name, tool_name=tool)
 
-    async def _fetch(self, name: str, query: _Query, tool: str, args: dict[str, Any]) -> None:
-        data, error = await self._call("query", name, tool, args)
-        if query.task is not asyncio.current_task() or self._queries.get(name) is not query:
+    async def _fetch(
+        self, name: str, request: _QueryRequest, tool: str, args: dict[str, Any]
+    ) -> None:
+        task = asyncio.current_task()
+        assert task is not None
+        try:
+            data, error = await self._call("query", name, tool, args)
+        except asyncio.CancelledError:
+            if self._requests.pop(task, None) is not None:
+                for query in request.subscribers.values():
+                    query.task = None
+                    query.inputs = None
+            raise
+        if self._requests.pop(task, None) is None:
             return
-        query.task = None
-        query.error = error
-        if error is None:
-            query.result = data
-        if len(query.expr.args) > 3 and self._loop is not None:
-            refresh = self.evaluator().value(query.expr.args[3], Context(name, stack=(name,)))
-            interval = number(refresh)
-            if interval > 0 and math.isfinite(interval):
-                query.refresh_at = monotonic() + interval
-                if self._schedule_timers:
-                    query.timer = self._loop.call_later(interval, self._refresh_one, name)
+        for statement, query in request.subscribers.items():
+            query.task = None
+            query.error = replace(error, statement_id=statement) if error else None
+            if error is None:
+                query.result = data
         self.refresh()
         self.publish()
 

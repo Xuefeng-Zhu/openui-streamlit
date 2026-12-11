@@ -152,3 +152,44 @@ else:
     assert app.code[1].value == 'root = TextContent("Partial'
     assert any(caption.value.startswith("Preview frame 1 · ") for caption in app.caption)
     assert json.loads(app.json[1].value)["root"]["props"]["text"] == "Partial"
+
+
+def test_render_reports_changed_error_lists_including_recovery():
+    app = AppTest.from_string(r"""
+import streamlit as st
+from openui_streamlit import Library, render
+
+library = Library()
+
+def broken(context, props, children):
+    raise ValueError("Renderer failed")
+
+library.register("BrokenWidget", render=broken)
+source = (
+    'root = Stack([TextContent("Visible"), UnknownWidget(), BrokenWidget()])'
+    if st.session_state.broken else 'root = TextContent("Recovered")'
+)
+render(
+    source, key="error-list", library=library,
+    on_error=st.session_state.issues.append, on_errors=st.session_state.issue_lists.append,
+)
+""")
+    app.session_state.broken = True
+    app.session_state.issues = []
+    app.session_state.issue_lists = []
+    app.run()
+    assert not app.exception
+    (current,) = app.session_state.issue_lists
+    assert [issue.code for issue in current] == ["unknown-component", "render-error"]
+    assert app.session_state.issues == list(current)
+
+    app.run()
+    assert not app.exception
+    assert app.session_state.issue_lists == [current]
+
+    app.session_state.broken = False
+    app.run()
+    assert not app.exception and not app.error
+    assert app.markdown[0].value == "Recovered"
+    assert app.session_state.issue_lists == [current, ()]
+    assert app.session_state.issues == list(current)

@@ -49,10 +49,19 @@ class Element:
 
 
 @dataclass(frozen=True)
+class Deferred:
+    expr: Expr
+    statement_id: str
+    locals: Mapping[str, Any]
+    stack: tuple[str, ...]
+
+
+@dataclass(frozen=True)
 class Binding:
     """A bindable component prop. A renderer reads and writes its state key."""
 
     name: str
+    setter: Deferred | None = None
 
 
 @dataclass(frozen=True)
@@ -65,14 +74,6 @@ class ActionStep:
 @dataclass(frozen=True)
 class Action:
     steps: tuple[ActionStep, ...]
-
-
-@dataclass(frozen=True)
-class Deferred:
-    expr: Expr
-    statement_id: str
-    locals: Mapping[str, Any]
-    stack: tuple[str, ...]
 
 
 @dataclass(frozen=True)

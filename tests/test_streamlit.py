@@ -217,6 +217,85 @@ st.session_state.runtime = stream(chunks(), key="caption")
     assert runtime.frame == Runtime(runtime.library).load(runtime.source)
 
 
+def test_nested_preview_retains_chart_and_last_good_child_until_batch_equivalent_finish(
+    monkeypatch,
+):
+    from streamlit.runtime.forward_msg_queue import ForwardMsgQueue
+
+    emitted = []
+    enqueue = ForwardMsgQueue.enqueue
+    markdown = st.markdown
+
+    def observe(queue, message):
+        if message.delta.HasField("new_element"):
+            element = message.delta.new_element
+            emitted.append(
+                (
+                    element.WhichOneof("type"),
+                    element.markdown.body,
+                    tuple(message.metadata.delta_path),
+                )
+            )
+        return enqueue(queue, message)
+
+    def fail_mid_draw(body, **kwargs):
+        if body == "Shipment interrupted":
+            markdown("Partial output from a failed renderer", **kwargs)
+            raise ValueError("Caption renderer failed")
+        return markdown(body, **kwargs)
+
+    monkeypatch.setattr("openui_streamlit._render._PREVIEW_INTERVAL", 0)
+    monkeypatch.setattr(ForwardMsgQueue, "enqueue", observe)
+    monkeypatch.setattr(st, "markdown", fail_mid_draw)
+    script = r"""
+import streamlit as st
+from openui_streamlit import render, stream
+
+parts = [
+    'root = Stack([card])\n'
+    'card = Card([caption, chart, Input("note", "Write a note")])\n'
+    'chart = BarChart(["Mon", "Tue"], [Series("Tickets", [2, 5])])\n'
+    'caption = TextContent("Shipment',
+    ' interrupted',
+    ' then recovered")\n',
+]
+if st.session_state.progressive:
+    st.session_state.runtime = stream(parts, key="nested", debug=True)
+else:
+    st.session_state.runtime = render("".join(parts), key="nested")
+"""
+    app = _app(script)
+    app.session_state.progressive = True
+    app.run()
+    assert not app.exception and not app.error
+    assert sum(kind in {"vega_lite_chart", "arrow_vega_lite_chart"} for kind, _, _ in emitted) == 2
+    assert all(body != "Partial output from a failed renderer" for _, body, _ in emitted)
+    caption_paths = [
+        path for kind, body, path in emitted if kind == "markdown" and body.startswith("Shipment")
+    ]
+    assert len(caption_paths) == 3
+    assert caption_paths[0] == caption_paths[1]
+    previews = app.session_state["openui:nested"].trace
+    assert previews[1].snapshot["errors"] == [
+        {
+            "source": "runtime",
+            "code": "render-error",
+            "message": "TextContent: Caption renderer failed",
+            "statementId": "caption",
+            "component": "TextContent",
+        }
+    ]
+    assert app.markdown[0].value == "Shipment interrupted then recovered"
+    assert not app.text_input[0].disabled
+
+    batch = _app(script)
+    batch.session_state.progressive = False
+    batch.run()
+    assert not batch.exception and not batch.error
+    assert app.session_state.runtime.frame == batch.session_state.runtime.frame
+    assert [widget.key for widget in app.text_input] == [widget.key for widget in batch.text_input]
+
+
 def test_stream_coalesces_a_burst_and_flushes_the_last_delta(monkeypatch):
     from openui_streamlit import _render
 
@@ -770,3 +849,81 @@ inventory = Query("shipment_count", {}, {count: 0}, 5)
         "parent",
         ("child", 4),
     ]
+
+
+def test_reactive_query_interval_mounts_and_clears_the_refresh_fragment(monkeypatch):
+    from openui_streamlit.lang import tools
+
+    clock = [100.0]
+    fragments = []
+    fragment = st.fragment
+    monkeypatch.setattr(tools, "monotonic", lambda: clock[0])
+
+    def observe_fragment(*, run_every):
+        fragments.append(run_every)
+        return fragment(run_every=run_every)
+
+    monkeypatch.setattr(st, "fragment", observe_fragment)
+    app = _app("""
+import streamlit as st
+from openui_streamlit import render
+
+st.session_state.setdefault("calls", [])
+async def report():
+    st.session_state.calls.append("report")
+    return "Latest report"
+
+st.session_state.runtime = render('''
+root = Stack([TextContent(result), Button("Enable", @Set($interval, 5)),
+    Button("Disable", @Set($interval, 0))])
+$interval = 0
+result = Query("report", {}, "Waiting for report", $interval)
+''', key="interval", tools={"report": report})
+""").run()
+    assert not app.exception
+    assert fragments == []
+    runtime = app.session_state.runtime
+    assert runtime.query_refresh_in() is None
+
+    app.button[0].click().run()
+    assert not app.exception
+    assert runtime.query_refresh_in() == 5
+    assert fragments == [5]
+
+    clock[0] += 1
+    app.button[1].click().run()
+    assert not app.exception
+    assert runtime.query_refresh_in() is None
+    assert fragments == [5]
+    assert app.session_state.calls == ["report"]
+    assert app.markdown[0].value == "Latest report"
+
+
+def test_assignment_binding_transforms_only_edits_from_its_own_widget():
+    app = _app("""
+import streamlit as st
+from openui_streamlit import render
+
+st.session_state.runtime = render('''
+root = Stack([TextContent("City=" + $city), formatted, plain])
+$city = "London"
+formatted = Input("city", null, null, null, $city = "zip:" + $value)
+plain = Input("plain", null, null, null, $city)
+''', key="city")
+""").run()
+    assert not app.exception
+    keys = [widget.key for widget in app.text_input]
+    assert [widget.value for widget in app.text_input] == ["London", "London"]
+
+    app.text_input[0].set_value("Berlin").run()
+    assert not app.exception
+    assert app.session_state.runtime.state["$city"] == "zip:Berlin"
+    assert app.markdown[0].value == "City=zip:Berlin"
+    assert [widget.value for widget in app.text_input] == ["zip:Berlin", "zip:Berlin"]
+
+    app.text_input[1].set_value("Oslo").run()
+    assert not app.exception
+    assert app.session_state.runtime.state["$city"] == "Oslo"
+    assert app.markdown[0].value == "City=Oslo"
+    assert [widget.value for widget in app.text_input] == ["Oslo", "Oslo"]
+    assert [widget.key for widget in app.text_input] == keys

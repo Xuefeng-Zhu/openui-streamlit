@@ -9,4 +9,3 @@ run*.out
 *.webm
 .env
 .streamlit/secrets.toml
-PROMPT*.md

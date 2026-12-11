@@ -1,11 +1,24 @@
 from streamlit.testing.v1 import AppTest
 
+from openui_streamlit import Runtime, library_spec
+
 SOURCE = """root = Stack([heading, form, TextContent(summary), TextContent($region)])
 heading = TextContent("Original report")
 $region = "all"
 summary = Query("report", {}, "Waiting for report")
 form = Form("notes", Buttons([]), [FormControl("Note", Input("note")), FormControl("Region", Input("region", null, "text", null, $region))])
 """
+
+
+def test_patch_reintroduces_a_deleted_state_declaration_at_the_end():
+    runtime = Runtime(library_spec())
+    original = runtime.load('$a = 1\n$b = $a\nroot = TextContent("" + $b)')
+    assert original.state == {"$a": 1, "$b": 1}
+    assert original.root.props["text"] == "1"
+    updated = runtime.apply_patch("$a = null\n$a = 2")
+    assert list(updated.program.statements) == ["$b", "root", "$a"]
+    assert updated.state == {"$a": 2, "$b": None}
+    assert updated.root.props["text"] == ""
 
 
 def test_render_view_applies_a_patch_and_keeps_widget_values_and_query_results():
@@ -87,3 +100,48 @@ else:
     assert app.text_input[0].value == "Draft note"
     assert not app.text_input[0].disabled
     assert calls == ["report"]
+
+
+def test_interrupted_first_stream_keeps_the_last_drawable_source_and_state(monkeypatch):
+    monkeypatch.setattr("openui_streamlit._render._PREVIEW_INTERVAL", 0)
+    calls = []
+
+    def report():
+        calls.append("report")
+        return "Live report"
+
+    app = AppTest.from_string(r"""
+import streamlit as st
+from openui_streamlit import StreamError, render, stream
+
+def failed():
+    yield st.session_state.source
+    yield '$region = "different"\nroot = null\n'
+    raise ConnectionError("Connection lost")
+
+if "fallback" in st.session_state:
+    render(st.session_state.fallback, key="report", tools=st.session_state.tools)
+else:
+    try:
+        stream(failed(), key="report", tools=st.session_state.tools)
+    except StreamError as exc:
+        st.session_state.fallback = exc.runtime
+""")
+    app.session_state.source = SOURCE
+    app.session_state.tools = report
+    app.run()
+    assert not app.exception
+    fallback = app.session_state.fallback
+    assert fallback.source == SOURCE
+    assert fallback.state == {"$region": "all"}
+    assert not fallback.program.final
+    for _ in range(2):
+        assert [item.value for item in app.markdown] == [
+            "Original report",
+            "Waiting for report",
+            "all",
+        ]
+        assert all(widget.disabled for widget in app.text_input)
+        assert calls == []
+        app.run()
+        assert not app.exception
