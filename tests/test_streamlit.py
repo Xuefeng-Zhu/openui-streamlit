@@ -302,6 +302,31 @@ render('root = Stack([Button("Invalid", @Set(1, 2)), Button("Continue")])',
     assert event["humanFriendlyMessage"] == "Continue"
 
 
+def test_stack_renders_primitive_children_in_order_and_keeps_widget_keys():
+    app = _app("""
+import streamlit as st
+from openui_streamlit import render
+
+render('root = Stack([' + st.session_state.prefix + 'TextContent("end"), note])\\n'
+       'note = Input("note")', key="mixed")
+""")
+    app.session_state.prefix = ""
+    app.run()
+    key = app.text_input[0].key
+    app.text_input[0].set_value("Draft").run()
+    app.session_state.prefix = '"units", 42, true, '
+    app.run()
+    assert not app.exception
+    assert [item.value for item in app if item.type in {"text", "markdown"}] == [
+        "units",
+        "42",
+        "true",
+        "end",
+    ]
+    assert app.text_input[0].key == key
+    assert app.text_input[0].value == "Draft"
+
+
 def test_bound_widgets_follow_set_and_reset_with_stable_keys():
     app = _app("""
 import streamlit as st

@@ -33,6 +33,7 @@ from .lang import (
     StreamingParser,
 )
 from .lang.syntax import Kind
+from .lang.values import string
 from .library import Library, library_spec
 from .tools import PythonTools, Tools
 
@@ -52,12 +53,16 @@ class StreamError(RuntimeError):
         self.runtime = runtime
 
 
-def elements(value: Any) -> Iterator[Element]:
-    if isinstance(value, Element):
-        yield value
-    elif isinstance(value, (list, tuple)):
+def _flatten_children(value: Any) -> Iterator[Any]:
+    if isinstance(value, (list, tuple)):
         for item in value:
-            yield from elements(item)
+            yield from _flatten_children(item)
+    else:
+        yield value
+
+
+def elements(value: Any) -> Iterator[Element]:
+    return (node for node in _flatten_children(value) if isinstance(node, Element))
 
 
 @dataclass(frozen=True)
@@ -140,10 +145,19 @@ class ComponentContext:
         )
 
     def child_contexts(
-        self, value: Any, *, slot: str, occurrences: Counter[str] | None = None
-    ) -> Iterator[tuple[Element, ComponentContext]]:
+        self,
+        value: Any,
+        *,
+        slot: str,
+        occurrences: Counter[str] | None = None,
+        primitives: bool = False,
+    ) -> Iterator[tuple[Element | str | int | float | bool, ComponentContext]]:
         counts = Counter() if occurrences is None else occurrences
-        for node in elements(value):
+        for node in _flatten_children(value):
+            if not isinstance(node, Element):
+                if primitives and isinstance(node, (str, int, float, bool)):
+                    yield node, self
+                continue
             identity = node.component_id or node.statement_id or node.type
             if node.type in {"TabItem", "AccordionItem"} and isinstance(
                 item_id := node.props.get("value"), str
@@ -158,7 +172,10 @@ class ComponentContext:
         for node, child in self.child_contexts(value, slot=slot):
             child.draw(node)
 
-    def draw(self, node: Element) -> None:
+    def draw(self, node: Element | str | int | float | bool) -> None:
+        if not isinstance(node, Element):
+            st.text(string(node))
+            return
         custom = (
             self._library.factories.get(node.type) if isinstance(self._library, Library) else None
         )

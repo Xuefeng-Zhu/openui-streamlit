@@ -51,8 +51,10 @@ def component(*names: str):
     return register
 
 
-def layout(context: ComponentContext, value: Any, *, slot: str, row: bool = False) -> None:
-    children = list(context.child_contexts(value, slot=slot))
+def layout(
+    context: ComponentContext, value: Any, *, slot: str, row: bool = False, primitives: bool = False
+) -> None:
+    children = list(context.child_contexts(value, slot=slot, primitives=primitives))
     if row and len(children) > 1:
         for column, (node, child) in zip(st.columns(len(children)), children, strict=True):
             with column:
@@ -64,7 +66,13 @@ def layout(context: ComponentContext, value: Any, *, slot: str, row: bool = Fals
 
 @component("Stack")
 def stack(context: ComponentContext, props: Props) -> None:
-    layout(context, props.get("children"), slot="children", row=props.get("direction") == "row")
+    layout(
+        context,
+        props.get("children"),
+        slot="children",
+        row=props.get("direction") == "row",
+        primitives=True,
+    )
 
 
 @component("Card")
