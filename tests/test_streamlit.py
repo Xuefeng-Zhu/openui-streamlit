@@ -252,6 +252,37 @@ send = Button("Send", @ToAssistant("Send note"))
     }
 
 
+def test_required_checkbox_group_blocks_submission_until_an_option_is_selected():
+    app = _app("""
+import streamlit as st
+from openui_streamlit import render
+
+st.session_state.setdefault("events", [])
+render('''
+root = Stack([form])
+form = Form("preferences", Buttons([send]), [FormControl("Updates", updates)])
+updates = CheckBoxGroup("updates", [CheckBoxItem("Email", "", "email")], {required: true})
+send = Button("Send", @ToAssistant("Save preferences"))
+''', key="preferences", on_action=st.session_state.events.append)
+""").run()
+    assert not app.exception
+    assert app.error[0].value == "Updates: At least one option is required"
+    assert app.button[0].disabled
+    # Simulate a click sent by a browser that still has an enabled button.
+    app.button[0].proto.disabled = False
+    app.button[0].click().run()
+    assert app.button[0].disabled
+    assert app.session_state.events == []
+
+    app.checkbox[0].check().run()
+    assert not app.error and not app.button[0].disabled
+    app.button[0].click().run()
+    (event,) = app.session_state.events
+    assert event["formState"] == {
+        "preferences": {"updates": {"value": {"email": True}, "componentType": "checkboxgroup"}}
+    }
+
+
 def test_bound_widgets_follow_set_and_reset_with_stable_keys():
     app = _app("""
 import streamlit as st
