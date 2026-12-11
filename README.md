@@ -6,11 +6,21 @@ an OpenAI-compatible endpoint into a chat.
 
 ## Quickstart
 
+From this repository's checkout, create a virtual environment and run the
+offline fulfillment example.
+
 ```sh
-pip install openui-streamlit
+python -m venv .venv
+source .venv/bin/activate
+python -m pip install .
+python -m streamlit run examples/app.py
 ```
 
-Save this as `hello.py` and run `streamlit run hello.py`.
+Once the package is published to PyPI, `python -m pip install openui-streamlit`
+will be available.
+
+To try a small program, save this as `hello.py` and run
+`python -m streamlit run hello.py`.
 
 ```python
 import streamlit as st
@@ -23,12 +33,6 @@ title = TextContent("Welcome")
 name = Input("name", "Type your name")
 """
 render(source, key="welcome")
-```
-
-From this repository's checkout, run the fulfillment example.
-
-```sh
-streamlit run examples/app.py
 ```
 
 ## Replay and live chat
