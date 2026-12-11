@@ -23,24 +23,24 @@ RECORDINGS = {
 }
 
 LIVE_PROMPTS = {
-    "dashboard": "Build a compact fulfillment dashboard. The root Stack should reference these "
-    'sections in this order: Stack([Card([MetricIndicatorInline("1,284", "Shipped")]), '
+    "dashboard": "Build a compact fulfillment dashboard. Start with "
+    'root = Stack([kpis, chart, table, handoff, actions]). Define kpis first as '
+    'Stack([Card([MetricIndicatorInline("1,284", "Shipped")]), '
     'Card([MetricIndicatorInline("97.4%", "On time")]), '
-    'Card([MetricIndicatorInline("42", "Backlog")])], "row"), '
-    "a 200px grouped BarChart and then a table. Both the chart and table show hub order volumes "
-    "using direct values: Oakland 512, Reno 428, Portland 344. Define these sections in that "
-    "order so they can render as they stream. Then add a draft handoff Form with a single "
-    'three-row TextArea labeled "Draft handoff note" and empty Buttons([]). Finish with a button named '
-    '"Show the Reno shift checklist" using @ToAssistant("Show the Reno shift checklist"). '
-    "On follow-up, show 07:30 capacity, 07:45 manifest, and 08:00 carrier.",
+    'Card([MetricIndicatorInline("42", "Backlog")])], "row"). '
+    "Define chart next as a 200px grouped BarChart with inline labels and series. "
+    'Define handoff as a draft Form with a single three-row TextArea labeled "Draft handoff note" '
+    'and empty Buttons([]). Define actions as Buttons with one button named "Show the Reno shift '
+    'checklist" using @ToAssistant("Show the Reno shift checklist", {items: ["07:30 Capacity", '
+    '"07:45 Manifest", "08:00 Carrier"]}). Define table last so the chart appears earlier in the '
+    "stream. Both chart and table use Oakland 512, Reno 428, and Portland 344.",
     "form": "Build a shift handoff form with exactly two controls and one submit button. Use "
     'FormControl("Handoff note", TextArea("note", "What should the next shift know?", 3, '
     '{required: true, minLength: 10})) and FormControl("Email (optional)", '
     'Input("email", "name@example.com", "email", {email: true})). The validation rules belong '
-    'to TextArea and Input. Label the button "Send handoff" and use @ToAssistant("Confirm receipt '
-    'of the handoff"), with no tool calls. Use root = Stack([heading, form]) with only those '
-    'two children. On follow-up, show a plain TextContent starting with "Handoff received" '
-    "and include the submitted note.",
+    'to TextArea and Input. Label the button "Send handoff" and use '
+    '@ToAssistant("Show a Handoff received confirmation with the submitted note from the action '
+    'context."), with no tool calls. Use root = Stack([heading, form]) with only those two children.',
     "query": "Use load_shipments to build a query-backed list of hubs. Bind a standalone "
     'Select labeled "Region" to $region, initially "all", with All, Coastal and Inland options. '
     "Changing the selection should refetch automatically without a button. Show a TextContent "
@@ -126,7 +126,10 @@ def on_action(event):
 
 def main():
     st.set_page_config(page_title="OpenUI Streamlit · Fulfillment", layout="wide")
-    mode = st.sidebar.radio("Response source", ["Replay (offline)", "Live LLM"])
+    mode = st.sidebar.radio(
+        "Response source", ["Replay (offline)", "Live LLM"],
+        index=int(st.query_params.get("source") == "live"),
+    )
     example = st.sidebar.radio("Example", ["Fulfillment", "Custom component", "Diagnostics"])
     if example == "Custom component":
         from custom_component import main as custom_component

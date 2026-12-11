@@ -67,7 +67,8 @@ def main():
     if "recorded_score" in st.session_state:
         st.success(f"Recorded score: {st.session_state.recorded_score}")
     with st.expander("System prompt"):
-        st.code(prompt(library=library), language=None)
+        with st.container(height=320, border=False):
+            st.code(prompt(library=library), language=None)
 
 
 if __name__ == "__main__":

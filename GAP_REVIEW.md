@@ -66,10 +66,10 @@ mounted each result and exercised its controls.
 
 | Example | First frame | Total stream | Parse errors | Runtime errors | Rendered in Streamlit |
 | --- | ---: | ---: | ---: | ---: | --- |
-| Dashboard with KPIs, chart, table, draft form and follow-up button | 1.58 s | 3.29 s | 0 | 0 | **Yes.** Three metrics, a bar chart, the requested table values and a draft field. |
-| Validated handoff form | 1.53 s | 1.86 s | 0 | 0 | **Yes.** Required, short-note and malformed-email checks blocked submission. A valid note reached the assistant action with the optional email blank. |
-| Query-backed hub list | 1.67 s | 2.26 s | 0 | 0 | **Yes.** The table showed all three hubs, then Oakland and Portland after selecting Coastal. |
-| In-place chart edit | 1.62 s | 1.62 s | 0 | 0 | **Yes.** The bar chart became a line chart and the typed handoff note stayed. |
+| Dashboard with KPIs, chart, table, draft form and follow-up button | 2.02 s | 2.92 s | 0 | 0 | **Yes.** Three metrics, a bar chart, the requested table values and a draft field. |
+| Validated handoff form | 1.30 s | 1.65 s | 0 | 0 | **Yes.** Required, short-note and malformed-email checks blocked submission. A valid note reached the assistant action with the optional email blank. |
+| Query-backed hub list | 1.42 s | 1.66 s | 0 | 0 | **Yes.** The table showed all three hubs, then Oakland and Portland after selecting Coastal. |
+| In-place chart edit | 1.15 s | 1.15 s | 0 | 0 | **Yes.** The bar chart became a line chart and the typed handoff note stayed. |
 
 A wire probe with the default reasoning effort returned `delta.content`
 lists with `thinking` parts and reported reasoning tokens in
