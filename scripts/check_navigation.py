@@ -14,10 +14,14 @@ from playwright.sync_api import expect, sync_playwright
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("url", help="URL of the running navigation app")
+    parser.add_argument("--legacy", action="store_true", help="Probe Streamlit 1.40 controls")
     options = parser.parse_args()
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(args=["--no-sandbox"])
         page = browser.new_page(viewport={"width": 1280, "height": 1000})
+        page.context.route(
+            "http://127.0.0.1:1/guide", lambda route: route.fulfill(body="Hub guide")
+        )
         page.route(
             "http://127.0.0.1:1/loading-bay.svg",
             lambda route: route.fulfill(
@@ -44,20 +48,29 @@ def main() -> None:
         save = page.get_by_role("button", name="Save Changes")
         expect(save).to_be_visible()
 
-        second = page.get_by_role("tab", name="Second tab")
-        if second.count():
+        if options.legacy:
+            second = page.get_by_role("radio", name="Second tab")
+            rerun(lambda: second.press("Space"))
+            expect(second).to_be_checked()
+        else:
+            second = page.get_by_role("tab", name="Second tab")
             first = page.get_by_role("tab", name="First tab")
             first.focus()
             first.press("ArrowRight")
             rerun(lambda: second.press("Enter"))
             expect(second).to_have_attribute("aria-selected", "true")
-        else:
-            rerun(page.get_by_text("Second tab", exact=True).click)
         note = page.get_by_role("textbox", name="note", exact=True)
         note.fill("Keep my note")
         rerun(lambda: note.press("Tab"))
 
-        rerun(page.get_by_text("Existing details", exact=True).click)
+        accordion = (
+            page.get_by_role("checkbox", name="Existing details")
+            if options.legacy
+            else page.get_by_test_id("stExpander")
+            .filter(has_text="Existing details")
+            .locator("summary")
+        )
+        rerun(lambda: accordion.press("Space" if options.legacy else "Enter"))
         details = page.get_by_text("Visible details", exact=True)
         expect(details).to_be_visible()
 
@@ -66,14 +79,41 @@ def main() -> None:
         expect(details).to_be_visible()
         expect(note).to_be_visible()
         expect(note).to_have_value("Keep my note")
-        if second.count():
+        if options.legacy:
+            expect(second).to_be_checked()
+        else:
             expect(second).to_have_attribute("aria-selected", "true")
         expect(save).to_be_visible()
         save.click()
         expect(page.get_by_text("Saved item: Unsaved", exact=True)).to_be_visible()
         expect(page.get_by_role("img", name="Shipment loading bay")).to_be_visible()
+        link = page.get_by_role("link", name="Open shipment guide")
+        with page.expect_popup() as opened:
+            link.press("Enter")
+        expect(opened.value.get_by_text("Hub guide")).to_be_visible()
+        opened.value.close()
+
+        opener = page.get_by_role("button", name="Open shipment details")
+        opener.press("Enter")
+        dialog = page.get_by_role("dialog", name="dialog" if options.legacy else "Shipment details")
+        expect(dialog.get_by_text("Shipment details", exact=True)).to_be_visible()
+        contact = dialog.get_by_role("textbox", name="Contact")
+        expect(contact).to_be_visible()
+        contact.focus()
+        for _ in range(4):
+            page.keyboard.press("Tab")
+            expect(dialog.locator(":focus")).to_have_count(1)
+        if options.legacy:
+            dialog.get_by_role("button", name="Close dialog", exact=True).press("Enter")
+        else:
+            expect(dialog.get_by_role("button", name="Close", exact=True)).to_have_count(1)
+            page.keyboard.press("Escape")
+        expect(dialog).to_be_hidden()
+        expect(page.get_by_text("Dialog state closed", exact=True)).to_be_visible()
         assert not page.get_by_test_id("stException").count()
-        print("Selection, accordion, text, and data editor survived streaming and reruns.")
+        print(
+            "Navigation and editor state survived. Image, link and dialog keyboard checks passed."
+        )
 
 
 if __name__ == "__main__":

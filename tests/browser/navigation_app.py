@@ -12,7 +12,7 @@ def resolve():
 
 st.button("Resolve siblings", on_click=resolve)
 source = """
-root = Stack([intro, tabs, accordion, editor, image])
+root = Stack([intro, tabs, accordion, editor, image, guide, openDialog, dialog])
 tabs = Tabs([lateTab, first, second])
 first = TabItem("first", "First tab", [TextContent("First panel")])
 second = TabItem("second", "Second tab", [Input("note", "Type a note")])
@@ -21,6 +21,10 @@ details = AccordionItem("details", "Existing details", [TextContent("Visible det
 editor = EditableTable("items", [{type: "text", key: "item", header: "Item"}],
     [{id: "one", values: ["Original"]}])
 image = Image("Shipment loading bay", "http://127.0.0.1:1/loading-bay.svg")
+guide = Button("Open shipment guide", @OpenUrl("http://127.0.0.1:1/guide"))
+$dialogOpen = false
+openDialog = Button("Open shipment details", @Set($dialogOpen, true))
+dialog = Modal("Shipment details", $dialogOpen, [FormControl("Contact", Input("contact", "Name"))])
 """
 if st.session_state.late:
     source += """
@@ -36,4 +40,5 @@ else:
 values = runtime.form_values().get("items", {}).get("items")
 if values:
     st.text(f"Saved item: {values[0]['values'][0]}")
+st.caption(f"Dialog state {'open' if runtime.state['$dialogOpen'] else 'closed'}")
 st.caption(f"Navigation run {st.session_state.runs}")

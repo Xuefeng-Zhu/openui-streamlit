@@ -516,22 +516,26 @@ def modal(context: ComponentContext, props: Props) -> None:
         else:
             st.session_state[dismissed_key] = True
 
-    def draw() -> None:
+    def draw(show_close: bool = True) -> None:
         nonlocal drawn
         if drawn:
             st.rerun()
         drawn = True
         context.children(props.get("children"), slot="children")
-        st.button(
-            "Close", key=context.widget_key("close"), on_click=dismiss, disabled=context.disabled
-        )
+        if show_close:
+            st.button(
+                "Close dialog",
+                key=context.widget_key("close"),
+                on_click=dismiss,
+                disabled=context.disabled,
+            )
 
     if not context.disabled:
         options = {"width": "large" if props.get("size") == "lg" else "small"}
         if "on_dismiss" in inspect.signature(st.dialog).parameters:
             options["on_dismiss"] = dismiss
         try:
-            st.dialog(title, **options)(draw)()
+            st.dialog(title, **options)(draw)(show_close="on_dismiss" not in options)
             return
         except StreamlitAPIException as error:
             if "only one dialog" not in str(error).lower():
