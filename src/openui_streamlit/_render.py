@@ -7,13 +7,17 @@ import inspect
 import json
 from collections import Counter, deque
 from collections.abc import AsyncIterable, Callable, Iterable, Iterator
+from contextvars import copy_context
 from dataclasses import asdict, dataclass, field, replace
 from functools import lru_cache
+from queue import Empty, Queue
+from threading import Thread
 from time import monotonic
 from typing import Any
 
 import streamlit as st
 from streamlit.delta_generator import DeltaGenerator
+from streamlit.runtime.scriptrunner import add_script_run_ctx
 
 from ._components import COMPONENTS, web_url
 from ._data import DATA_COMPONENTS
@@ -514,7 +518,7 @@ def stream(
         if monotonic() >= next_preview:
             publish_preview()
 
-    async def consume() -> None:
+    async def consume_async() -> None:
         iterator = aiter(chunks)
         end = object()
         while True:
@@ -535,12 +539,49 @@ def stream(
                 return
             push(chunk)
 
+    def consume_sync() -> None:
+        end = object()
+        requests: Queue[bool] = Queue()
+        incoming: Queue[tuple[Any, BaseException | None]] = Queue()
+
+        def read_chunks() -> None:
+            try:
+                iterator = iter(chunks)
+                while requests.get():
+                    chunk = next(iterator, end)
+                    incoming.put((chunk, None))
+                    if chunk is end:
+                        return
+            except BaseException as exc:
+                incoming.put((end, exc))
+
+        # Only the producer runs off-thread. Keep the caller's Streamlit and
+        # Python contexts available to generators that read session state.
+        worker = Thread(target=copy_context().run, args=(read_chunks,), daemon=True)
+        add_script_run_ctx(worker)
+        worker.start()
+        try:
+            while True:
+                requests.put(True)
+                timeout = max(0.0, next_preview - monotonic()) if pending else None
+                try:
+                    chunk, error = incoming.get(timeout=timeout)
+                except Empty:
+                    publish_preview()
+                    chunk, error = incoming.get()
+                if error is not None:
+                    raise error
+                if chunk is end:
+                    return
+                push(chunk)
+        finally:
+            requests.put(False)
+
     try:
         if isinstance(chunks, AsyncIterable):
-            asyncio.run(consume())
+            asyncio.run(consume_async())
         else:
-            for chunk in chunks:
-                push(chunk)
+            consume_sync()
     except (Exception, asyncio.CancelledError) as exc:
         has_final_view = runtime.frame is not None and runtime.program.final
         if pending and not has_final_view:

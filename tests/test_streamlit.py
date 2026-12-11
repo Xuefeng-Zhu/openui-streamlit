@@ -224,6 +224,42 @@ stream(chunks(), key="paused")
     assert [item.value for item in app.markdown] == ["First response complete"]
 
 
+def test_sync_stream_publishes_buffered_text_while_its_producer_is_paused(monkeypatch):
+    from threading import Event
+
+    paused, visible = Event(), Event()
+    markdown = st.markdown
+
+    def observe(text, **kwargs):
+        result = markdown(text, **kwargs)
+        if text == "Ready":
+            assert paused.is_set()
+            visible.set()
+        return result
+
+    monkeypatch.setattr("openui_streamlit._render.monotonic", lambda: 1.0)
+    monkeypatch.setattr(st, "markdown", observe)
+    app = _app(r"""
+import streamlit as st
+from openui_streamlit import stream
+
+def chunks():
+    yield 'root = TextContent("'
+    yield 'Ready'
+    st.session_state.paused.set()
+    assert st.session_state.visible.wait(timeout=5)
+    yield ' now")'
+
+stream(chunks(), key="paused-sync")
+""")
+    app.session_state.paused = paused
+    app.session_state.visible = visible
+    app.run()
+    assert visible.is_set()
+    assert not app.exception and not app.error
+    assert [item.value for item in app.markdown] == ["Ready now"]
+
+
 def test_inline_validation_blocks_primary_submit():
     app = _app("""
 import streamlit as st
