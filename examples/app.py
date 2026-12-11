@@ -3,6 +3,7 @@
 import json
 from pathlib import Path
 from time import sleep
+from typing import TypedDict
 
 import streamlit as st
 
@@ -10,7 +11,36 @@ from openui_streamlit import chat, prompt, render, stream
 
 RECORDING = Path(__file__).with_name("fulfillment.replay.json")
 
-HUBS = [
+LIVE_PROMPTS = {
+    "dashboard": "Build a compact fulfillment dashboard. Put a bar chart and a table directly "
+    "in the root Stack. Show three hubs' sample order volumes in both: Oakland 512, Reno 428, "
+    "and Portland 344. Use those values directly.",
+    "form": "Build a handoff form with a required note of at least 10 characters, an optional "
+    "email validated as email, and a button that sends the handoff details to the assistant "
+    "without calling a tool.",
+    "query": "Use the load_shipments tool to build a query-backed list of hubs. Let me choose all, "
+    "coastal or inland, and show the hub name, shipment count and on-time rate from the query rows.",
+}
+
+
+class Hub(TypedDict):
+    region: str
+    name: str
+    orders: int
+    onTime: str
+
+
+class Shipments(TypedDict):
+    rows: list[Hub]
+    count: int
+    shipped: int
+
+
+class SavedHandoff(TypedDict):
+    saved: bool
+
+
+HUBS: list[Hub] = [
     {"region": "coastal", "name": "Oakland", "orders": 512, "onTime": "98.1%"},
     {"region": "inland", "name": "Reno", "orders": 428, "onTime": "97.2%"},
     {"region": "coastal", "name": "Portland", "orders": 344, "onTime": "96.6%"},
@@ -23,16 +53,19 @@ def replay():
         yield frame["delta"]
 
 
-def load_shipments(region: str) -> dict:
-    """Return hub shipment volumes for the selected region."""
+def load_shipments(region: str) -> Shipments:
+    """Return hub shipment volumes. Region is all, coastal or inland."""
     rows = [row for row in HUBS if region == "all" or row["region"] == region]
     return {"rows": rows, "count": len(rows), "shipped": sum(row["orders"] for row in rows)}
 
 
-async def save_handoff(region: str, note: str) -> dict:
+async def save_handoff(region: str, note: str) -> SavedHandoff:
     """Record the handoff in the current Streamlit session."""
     st.session_state.handoffs.append({"region": region, "note": note})
     return {"saved": True}
+
+
+TOOLS = {"load_shipments": load_shipments, "save_handoff": save_handoff}
 
 
 def on_action(event):
@@ -45,11 +78,13 @@ def main():
     st.title("Fulfillment dashboard")
     mode = st.sidebar.radio("Response source", ["Replay (offline)", "Live LLM"])
     st.session_state.setdefault("handoffs", [])
-    tools = {"load_shipments": load_shipments, "save_handoff": save_handoff}
     with st.sidebar.expander("System prompt"):
-        st.code(prompt(tools=tools), language=None)
+        st.code(prompt(tools=TOOLS), language=None)
     if mode == "Live LLM":
-        chat(key="fulfillment", tools=tools)
+        with st.sidebar.expander("Example prompts"):
+            for question in LIVE_PROMPTS.values():
+                st.text(question)
+        chat(key="fulfillment", tools=TOOLS)
         return
 
     st.sidebar.caption("Replay a saved OpenUI response with sample shipment data.")
@@ -59,11 +94,11 @@ def main():
         st.session_state.replay_runtime = stream(
             replay(),
             key="fulfillment",
-            tools=tools,
+            tools=TOOLS,
             on_action=on_action,
         )
     else:
-        render(st.session_state.replay_runtime, key="fulfillment", tools=tools, on_action=on_action)
+        render(st.session_state.replay_runtime, key="fulfillment", tools=TOOLS, on_action=on_action)
 
     if st.session_state.handoffs:
         with st.expander("Saved handoffs", expanded=True):

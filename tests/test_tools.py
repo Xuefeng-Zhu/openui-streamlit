@@ -2,11 +2,22 @@ from __future__ import annotations
 
 import asyncio
 import json
+from typing import TypedDict
 
 import pandas as pd
 from streamlit.testing.v1 import AppTest
 
 from openui_streamlit import PythonTools, prompt
+
+
+class ShipmentRow(TypedDict):
+    name: str
+    orders: int
+
+
+class ShipmentResult(TypedDict):
+    rows: list[ShipmentRow]
+    count: int
 
 
 def test_python_and_dataframe_tools_run_through_the_view_and_debug_status():
@@ -68,3 +79,16 @@ def test_prompt_uses_schemas_from_an_external_tool_provider():
     assert provider.names() == ("stock",)
     assert asyncio.run(provider.call("stock", {"id": 42})) == {"tool": "stock", "id": 42}
     assert "Read warehouse stock" in prompt(tools=provider)
+
+
+def test_typed_dictionary_tool_results_describe_nested_fields_to_the_model():
+    def shipments(region: str) -> ShipmentResult:
+        return {"rows": [{"name": "Oakland", "orders": 512}], "count": 1}
+
+    instructions = prompt(tools={"shipments": shipments})
+    assert (
+        "shipments(region: string) → {rows: {name: string, orders: number}[], count: number}"
+        in instructions
+    )
+    assert 'shipments: `{"rows": [], "count": 0}`' in instructions
+    assert "Never write `name: value` or `name=value` inside a call" in instructions

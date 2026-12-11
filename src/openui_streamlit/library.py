@@ -344,8 +344,9 @@ def prompt(
 1. Write one statement per line using `identifier = expression`.
 2. {entry_rule}
 3. Expressions include strings, numbers, booleans, null, arrays, objects and component calls.
-4. Use references to other statements. Every UI statement must be reachable from root.
-5. Pass arguments positionally. Omit trailing optional arguments and use null to skip an intermediate optional argument.
+4. Use references to other statements and include each displayed component in its parent's children. A statement defined without a path from root never renders.
+5. Call components and functions with positional values only. Never write `name: value` or `name=value` inside a call. Use `key: value` only inside an object literal.
+   Omit trailing optional arguments and pass null to skip an intermediate optional argument.
 6. Use double-quoted strings with backslash escapes.
 7. Use dot and index access, arithmetic, comparisons, &&, ||, ! and `condition ? yes : no`.
    Dot access on an array extracts the named field from each row.""",
@@ -383,7 +384,8 @@ def prompt(
 - Declare writes with `result = Mutation("write_tool", {name: $name})`.
 - Run a query or mutation from an action with `@Run(result)`. A failed mutation halts the plan.
 - Use regular identifiers for queries and mutations. Use their results to drive the UI.
-- Use the declared tools for reads and writes.""")
+- Use the declared tool names, required arguments, and exact result field names. For example, a schema with `{rows: {name: string}[]}` supports `data.rows.name`.
+- Use Mutation only for a requested tool write. To send form details to the assistant, pass `@ToAssistant("Send details")` directly to Button. The form values are attached automatically.""")
     actions = [
         _signature(item, "- @")
         for name, item in bundled["builtinActions"].items()
@@ -404,6 +406,7 @@ def prompt(
 
 - Start with root and its main layout. Define its child references progressively in visual order.
 - Keep large arrays, form controls and chart series in their own statements so they can appear incrementally.
+- Before returning, trace every requested visual back to root. A chart and a table can be siblings in `root = Stack([title, chart, table])`.
 - Check that every reference resolves, and keep names stable when updating an existing UI.""")
     if "Form" in spec.components:
         sections[-1] += (

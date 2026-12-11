@@ -5,7 +5,7 @@ from __future__ import annotations
 import inspect
 import json
 from collections.abc import Callable, Mapping, Sequence
-from typing import Any, get_args, get_origin, get_type_hints
+from typing import Any, get_args, get_origin, get_type_hints, is_typeddict
 
 from pandas import DataFrame
 
@@ -15,8 +15,20 @@ PythonTool = Callable[..., Any]
 Tools = Mapping[str, PythonTool] | Sequence[PythonTool] | PythonTool | ToolProvider
 
 
-def _schema(annotation: Any) -> dict[str, Any]:
+def _schema(annotation: Any, seen: frozenset[Any] = frozenset()) -> dict[str, Any]:
     kind = get_origin(annotation) or annotation
+    if is_typeddict(kind):
+        if kind in seen:
+            return {"type": "object"}
+        try:
+            fields = get_type_hints(kind)
+        except (NameError, TypeError):
+            return {"type": "object"}
+        return {
+            "type": "object",
+            "properties": {name: _schema(value, seen | {kind}) for name, value in fields.items()},
+            "required": [name for name in fields if name in kind.__required_keys__],
+        }
     if kind in (str, "str"):
         return {"type": "string"}
     if kind in (int, float, "int", "float"):
@@ -25,11 +37,11 @@ def _schema(annotation: Any) -> dict[str, Any]:
         return {"type": "boolean"}
     if kind in (list, tuple, Sequence, "list", "tuple"):
         item_types = get_args(annotation)
-        return {"type": "array", "items": _schema(item_types[0]) if item_types else {}}
+        return {"type": "array", "items": _schema(item_types[0], seen) if item_types else {}}
     if kind in (dict, Mapping, "dict"):
         return {"type": "object"}
     types = tuple(item for item in get_args(annotation) if item is not type(None))
-    return _schema(types[0]) if len(types) == 1 else {}
+    return _schema(types[0], seen) if len(types) == 1 else {}
 
 
 def _register(
