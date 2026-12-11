@@ -24,7 +24,7 @@ RECORDINGS = {
 
 LIVE_PROMPTS = {
     "dashboard": "Build a compact fulfillment dashboard. Start with "
-    'root = Stack([kpis, chart, table, handoff, actions]). Define kpis first as '
+    "root = Stack([kpis, chart, table, handoff, actions]). Define kpis first as "
     'Stack([Card([MetricIndicatorInline("1,284", "Shipped")]), '
     'Card([MetricIndicatorInline("97.4%", "On time")]), '
     'Card([MetricIndicatorInline("42", "Backlog")])], "row"). '
@@ -127,7 +127,8 @@ def on_action(event):
 def main():
     st.set_page_config(page_title="OpenUI Streamlit · Fulfillment", layout="wide")
     mode = st.sidebar.radio(
-        "Response source", ["Replay (offline)", "Live LLM"],
+        "Response source",
+        ["Replay (offline)", "Live LLM"],
         index=int(st.query_params.get("source") == "live"),
     )
     example = st.sidebar.radio("Example", ["Fulfillment", "Custom component", "Diagnostics"])
@@ -139,9 +140,9 @@ def main():
     if example == "Diagnostics":
         st.title("Shipment diagnostics")
         render(
-            'root = Stack([heading, report])\n'
+            "root = Stack([heading, report])\n"
             'heading = InlineHeader("Shipment summary", "December 11")\n'
-            'broken = @\n'
+            "broken = @\n"
             'report = TextContent("Oakland shipped 512 orders.")',
             key="demo-diagnostics",
             debug=True,

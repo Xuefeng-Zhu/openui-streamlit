@@ -2,8 +2,8 @@
 
 Phase 3 verification against official OpenUI checkout `1d57534`. Streamlit's
 performance baseline is `623568e`. Official paths are relative to
-[`../openui`](../openui). The comparison uses [OpenUI Lang 1.0](../openui/spec/language.md)
-and the [renderer guide](../openui/docs/content/docs/openui-lang/renderer.mdx).
+[`thesysdev/openui`](https://github.com/thesysdev/openui/tree/1d57534909714a1006ad5614444a6bfb3532dc1d). The comparison uses [OpenUI Lang 1.0](https://github.com/thesysdev/openui/blob/1d57534909714a1006ad5614444a6bfb3532dc1d/spec/language.md)
+and the [renderer guide](https://github.com/thesysdev/openui/blob/1d57534909714a1006ad5614444a6bfb3532dc1d/docs/content/docs/openui-lang/renderer.mdx).
 Statuses cover the behavior described in each row. Host limits are listed below.
 
 ## Feature matrix

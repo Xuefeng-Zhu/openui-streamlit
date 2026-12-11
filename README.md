@@ -80,12 +80,13 @@ explicitly.
 
 With Playwright, Chromium and `ffprobe` installed, run
 `python docs/video/record.py`. Set `OPENUI_API_KEY` to your Mistral API key
-for the live shots. The recorder uses the bundled Chromium and shared libraries
-in the workspace when available. To record selected scenes, pass their names,
+for the live shots. Set `OPENUI_PLAYWRIGHT_BROWSERS` or `OPENUI_CHROME_LIBS` to use a
+custom Chromium install. To record selected scenes, pass their names,
 for example `python docs/video/record.py dashboard edit`.
 
 The recorder writes 1920×1080 WebM files, cue JSON and `SHOTS.md` to the sibling
-`openui-streamlit-videos/footage/` directory. It saves the README screenshots in
+`openui-streamlit-videos/footage/` directory, or to `OPENUI_VIDEO_OUTPUT`. Videos are
+never committed. It saves the README screenshots in
 `docs/screenshots/`.
 
 ## Feature matrix

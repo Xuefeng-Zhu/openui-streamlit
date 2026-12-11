@@ -23,7 +23,9 @@ from playwright.sync_api import Browser, Locator, Page, expect, sync_playwright
 
 ROOT = Path(__file__).resolve().parents[2]
 APP = ROOT / "examples" / "app.py"
-OUTPUT = ROOT.parent / "openui-streamlit-videos" / "footage"
+OUTPUT = Path(
+    os.environ.get("OPENUI_VIDEO_OUTPUT", ROOT.parent / "openui-streamlit-videos" / "footage")
+)
 SCREENSHOTS = ROOT / "docs" / "screenshots"
 BROWSERS = Path(os.environ.get("OPENUI_PLAYWRIGHT_BROWSERS") or "/nonexistent")
 CHROME_LIBS = Path(os.environ.get("OPENUI_CHROME_LIBS") or "/nonexistent")
@@ -52,12 +54,21 @@ def streamlit() -> Iterator[str]:
     with (OUTPUT / ".streamlit.log").open("w") as log:
         server = subprocess.Popen(
             [
-                sys.executable, "-m", "streamlit", "run", str(APP),
-                "--server.headless=true", "--server.address=127.0.0.1",
-                f"--server.port={port}", "--browser.gatherUsageStats=false",
+                sys.executable,
+                "-m",
+                "streamlit",
+                "run",
+                str(APP),
+                "--server.headless=true",
+                "--server.address=127.0.0.1",
+                f"--server.port={port}",
+                "--browser.gatherUsageStats=false",
                 "--server.fileWatcherType=none",
             ],
-            cwd=ROOT, env=env, stdout=log, stderr=subprocess.STDOUT,
+            cwd=ROOT,
+            env=env,
+            stdout=log,
+            stderr=subprocess.STDOUT,
         )
         try:
             deadline = monotonic() + 30
@@ -104,9 +115,9 @@ class Shot:
         self.page.get_by_test_id("stSidebar").get_by_text(label, exact=True).click()
 
     def ask(self, name: str) -> None:
-        expect(self.page.get_by_text(
-            f"Live model · {EXAMPLE['DEMO_MODEL']}", exact=True
-        )).to_be_visible()
+        expect(
+            self.page.get_by_text(f"Live model · {EXAMPLE['DEMO_MODEL']}", exact=True)
+        ).to_be_visible()
         chat = self.page.get_by_placeholder("Ask OpenUI")
         chat.fill(PROMPTS[name])
         self.hold(0.8)
@@ -116,10 +127,15 @@ class Shot:
     def answer(self, turn: int = 1) -> Locator:
         return self.page.get_by_test_id(CHAT).nth(turn * 2 - 1)
 
-    def expander(self, label: str | re.Pattern[str], scope: Page | Locator | None = None) -> Locator:
-        return (scope or self.page).get_by_test_id("stExpander").filter(
-            has_text=label
-        ).locator("summary")
+    def expander(
+        self, label: str | re.Pattern[str], scope: Page | Locator | None = None
+    ) -> Locator:
+        return (
+            (scope or self.page)
+            .get_by_test_id("stExpander")
+            .filter(has_text=label)
+            .locator("summary")
+        )
 
     def finished(self, turn: int = 1) -> None:
         answer = self.answer(turn)
@@ -217,8 +233,9 @@ class Shot:
         self.finished(2)
         received = self.answer(2).get_by_text(re.compile("handoff received", re.I)).first
         expect(received).to_be_visible()
-        expect(self.answer(2).get_by_text("Check the Portland backlog.", exact=False).first
-               ).to_be_visible()
+        expect(
+            self.answer(2).get_by_text("Check the Portland backlog.", exact=False).first
+        ).to_be_visible()
         received.scroll_into_view_if_needed()
         self.cue("Assistant confirms the submitted note")
 
@@ -383,11 +400,21 @@ SHOTS = {
 
 
 def duration(video: Path) -> float:
-    return float(subprocess.check_output(
-        ["ffprobe", "-v", "error", "-show_entries", "format=duration",
-         "-of", "default=noprint_wrappers=1:nokey=1", str(video)],
-        text=True,
-    ))
+    return float(
+        subprocess.check_output(
+            [
+                "ffprobe",
+                "-v",
+                "error",
+                "-show_entries",
+                "format=duration",
+                "-of",
+                "default=noprint_wrappers=1:nokey=1",
+                str(video),
+            ],
+            text=True,
+        )
+    )
 
 
 def record(browser: Browser, url: str, scene: str) -> None:
@@ -430,16 +457,20 @@ def record(browser: Browser, url: str, scene: str) -> None:
 
 
 def write_shot_list() -> None:
-    lines = ["# Streamlit demo footage", "", "| Capture | Duration | Source | Cue times |",
-             "| --- | ---: | --- | --- |"]
+    lines = [
+        "# Streamlit demo footage",
+        "",
+        "| Capture | Duration | Source | Cue times |",
+        "| --- | ---: | --- | --- |",
+    ]
     for name, _, _ in SHOTS.values():
         timings = OUTPUT / f"{name}.timing.json"
         if timings.exists():
             clip = json.loads(timings.read_text())
             cues = "<br>".join(f"{value:.3f}s · {label}" for label, value in clip["cues"].items())
             lines.append(
-                f'| [{name}.webm]({name}.webm) | {clip["duration_seconds"]:.2f}s | '
-                f'{clip["source"]} | {cues} |'
+                f"| [{name}.webm]({name}.webm) | {clip['duration_seconds']:.2f}s | "
+                f"{clip['source']} | {cues} |"
             )
     (OUTPUT / "SHOTS.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
 

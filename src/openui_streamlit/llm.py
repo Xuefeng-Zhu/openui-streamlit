@@ -117,7 +117,9 @@ class LLM:
                             if content := (choice.get("delta") or {}).get("content"):
                                 if isinstance(content, list):
                                     content = "".join(
-                                        part["text"] for part in content if part.get("type") == "text"
+                                        part["text"]
+                                        for part in content
+                                        if part.get("type") == "text"
                                     )
                                 elif not isinstance(content, str):
                                     raise TypeError("Expected a string delta")

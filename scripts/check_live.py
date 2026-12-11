@@ -204,9 +204,8 @@ async def check_edit(client: LLM, example: dict, runtime: Runtime, dry: bool) ->
         charts = app.get("arrow_vega_lite_chart") or app.get("vega_lite_chart")
         report["streamlit_rendered"] = not app.exception and bool(charts)
         report["widget_checks"] = {
-            "line_chart": "LineChart" in report["components"] and "BarChart" not in report[
-                "components"
-            ],
+            "line_chart": "LineChart" in report["components"]
+            and "BarChart" not in report["components"],
             "draft_preserved": bool(app.text_area) and app.text_area[0].value == draft,
         }
     return report
