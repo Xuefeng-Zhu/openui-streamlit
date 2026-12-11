@@ -59,6 +59,7 @@ class LLM:
         preset: str | None = None,
         timeout: float = 60,
         max_tokens: int | None = None,
+        reasoning_effort: str | None = None,
         transport: httpx.AsyncBaseTransport | None = None,
     ):
         if preset is not None and preset not in PRESETS:
@@ -69,6 +70,7 @@ class LLM:
         self._api_key = os.getenv("OPENUI_API_KEY") if api_key is None else api_key
         self._timeout = timeout
         self._max_tokens = max_tokens
+        self._reasoning_effort = reasoning_effort
         self._transport = transport
 
     async def stream(
@@ -84,6 +86,8 @@ class LLM:
         }
         if self._max_tokens is not None:
             payload["max_tokens"] = self._max_tokens
+        if self._reasoning_effort is not None:
+            payload["reasoning_effort"] = self._reasoning_effort
         headers = {"Accept": "text/event-stream"}
         if self._api_key:
             headers["Authorization"] = f"Bearer {self._api_key}"
@@ -111,16 +115,21 @@ class LLM:
                     for choice in chunk.get("choices") or ():
                         if choice.get("index", 0) == 0:
                             if content := (choice.get("delta") or {}).get("content"):
-                                if not isinstance(content, str):
+                                if isinstance(content, list):
+                                    content = "".join(
+                                        part["text"] for part in content if part.get("type") == "text"
+                                    )
+                                elif not isinstance(content, str):
                                     raise TypeError("Expected a string delta")
-                                received_text = True
-                                yield content
+                                if content:
+                                    received_text = True
+                                    yield content
                             reason = choice.get("finish_reason")
                             if reason == "stop":
                                 finished = True
                             elif reason is not None:
                                 raise CompletionError(f"The completion stopped early ({reason}).")
-                except (ValueError, TypeError, AttributeError) as exc:
+                except (ValueError, TypeError, AttributeError, KeyError) as exc:
                     raise CompletionError("Invalid JSON event in Chat Completions stream.") from exc
             if not received_text:
                 raise CompletionError("The completion stream returned no text.")

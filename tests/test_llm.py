@@ -43,6 +43,40 @@ def test_transport_streams_text_with_default_model_and_nebius_endpoint(monkeypat
     assert asyncio.run(run()) == ["root = ", 'TextContent("Ready")']
 
 
+def test_transport_ignores_reasoning_fields_and_typed_thinking_parts():
+    def respond(request):
+        assert json.loads(request.content)["reasoning_effort"] == "low"
+        chunks = [
+            {
+                "reasoning": "private analysis",
+                "reasoning_content": "private analysis",
+                "content": [{"type": "thinking", "thinking": [{"type": "text", "text": "plan"}]}],
+            },
+            {"content": "root = "},
+            {
+                "content": [
+                    {"type": "thinking", "thinking": [], "closed": True},
+                    {"type": "text", "text": "TextContent("},
+                    {"type": "text", "text": '"Ready")'},
+                ]
+            },
+        ]
+        events = [{"choices": [{"delta": delta}]} for delta in chunks]
+        events.append({"choices": [{"delta": {}, "finish_reason": "stop"}]})
+        return httpx.Response(
+            200,
+            headers={"Content-Type": "text/event-stream"},
+            text="".join(f"data: {json.dumps(event)}\n\n" for event in events),
+        )
+
+    llm = LLM(reasoning_effort="low", transport=httpx.MockTransport(respond))
+
+    async def run():
+        return [part async for part in llm.stream("Question")]
+
+    assert asyncio.run(run()) == ["root = ", 'TextContent("Ready")']
+
+
 @pytest.mark.parametrize(
     ("reason", "error"),
     [(None, "ended before"), ("length", "stopped early"), ("content_filter", "stopped early")],
