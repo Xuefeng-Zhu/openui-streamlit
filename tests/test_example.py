@@ -5,7 +5,7 @@ from pathlib import Path
 from streamlit.testing.v1 import AppTest
 
 
-def test_example_replay_handles_filter_submission_and_live_stub():
+def test_example_replay_handles_filter_submission_and_opens_live_chat():
     example = Path(__file__).resolve().parents[1] / "examples" / "app.py"
     app = AppTest.from_file(str(example), default_timeout=20).run()
     assert not app.exception
@@ -28,6 +28,8 @@ def test_example_replay_handles_filter_submission_and_live_stub():
     assert app.text_area[0].value == ""
     assert next(button for button in app.button if button.label == "Save handoff").disabled
 
-    app.sidebar.radio[0].set_value("Live LLM (Phase 2)").run()
+    app.sidebar.radio[0].set_value("Live LLM").run()
     assert not app.exception
-    assert "Phase 2" in app.info[0].value
+    assert app.chat_input[0].placeholder == "Ask OpenUI"
+    assert app.sidebar.expander[0].label == "System prompt"
+    assert "load_shipments(region: string)" in app.sidebar.code[0].value

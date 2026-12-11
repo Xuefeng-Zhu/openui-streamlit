@@ -1,17 +1,14 @@
 """Run with `streamlit run examples/app.py`."""
 
 import json
-import os
 from pathlib import Path
 from time import sleep
 
 import streamlit as st
 
-from openui_streamlit import render, stream
+from openui_streamlit import chat, prompt, render, stream
 
 RECORDING = Path(__file__).with_name("fulfillment.replay.json")
-BASE_URL = "https://api.tokenfactory.nebius.com/v1/"
-MODEL = "Qwen/Qwen3-30B-A3B-Instruct-2507"
 
 HUBS = [
     {"region": "coastal", "name": "Oakland", "orders": 512, "onTime": "98.1%"},
@@ -43,26 +40,21 @@ def on_action(event):
         st.session_state.turns.append(event["humanFriendlyMessage"])
 
 
-def live_stub():
-    st.info("Live LLM mode is planned for Phase 2.")
-    st.write("OpenAI-compatible endpoint", os.getenv("OPENUI_BASE_URL") or BASE_URL)
-    st.write("Model", os.getenv("OPENUI_MODEL") or MODEL)
-    st.caption("Live mode will use OPENUI_API_KEY for authentication.")
-
-
 def main():
     st.set_page_config(page_title="OpenUI Streamlit · Fulfillment", layout="wide")
     st.title("Fulfillment dashboard")
-    mode = st.sidebar.radio("Response source", ["Replay (offline)", "Live LLM (Phase 2)"])
-    if mode == "Live LLM (Phase 2)":
-        live_stub()
+    mode = st.sidebar.radio("Response source", ["Replay (offline)", "Live LLM"])
+    st.session_state.setdefault("handoffs", [])
+    tools = {"load_shipments": load_shipments, "save_handoff": save_handoff}
+    with st.sidebar.expander("System prompt"):
+        st.code(prompt(tools=tools), language=None)
+    if mode == "Live LLM":
+        chat(key="fulfillment", tools=tools)
         return
 
     st.sidebar.caption("Replay a saved OpenUI response with sample shipment data.")
     replay_clicked = st.sidebar.button("Replay response")
-    st.session_state.setdefault("handoffs", [])
     st.session_state.setdefault("turns", [])
-    tools = {"load_shipments": load_shipments, "save_handoff": save_handoff}
     if replay_clicked or "replay_runtime" not in st.session_state:
         st.session_state.replay_runtime = stream(
             replay(),
