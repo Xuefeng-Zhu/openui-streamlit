@@ -6,6 +6,7 @@ import inspect
 from collections import Counter
 from collections.abc import Callable, Mapping
 from dataclasses import replace
+from html import escape
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 
@@ -22,6 +23,8 @@ Props = Mapping[str, Any]
 Renderer = Callable[["ComponentContext", Props], None]
 COMPONENTS: dict[str, Renderer] = {}
 IMAGE_ALT_TEXT = "alt" in inspect.signature(st.image).parameters
+STATEFUL_TABS = "on_change" in inspect.signature(st.tabs).parameters
+STATEFUL_EXPANDER = "on_change" in inspect.signature(st.expander).parameters
 
 
 def web_url(value: Any) -> str | None:
@@ -127,10 +130,14 @@ def callout(context: ComponentContext, props: Props) -> None:
 
 def _image(src: Any, alt: Any = None) -> None:
     if url := web_url(src):
+        description = "Image" if alt is None else string(alt)
         if IMAGE_ALT_TEXT:
-            st.image(url, alt=alt if alt is not None else "Image")
+            st.image(url, alt=description)
         else:
-            st.image(url, caption=alt or "Image")
+            st.html(
+                f'<img src="{escape(url)}" alt="{escape(description)}" '
+                'style="max-width:100%;height:auto" loading="lazy">'
+            )
     elif alt:
         st.caption(alt)
 
@@ -172,12 +179,91 @@ def panels(context: ComponentContext, props: Props) -> None:
     ]
     assert context.node is not None
     if context.node.type == "Tabs":
-        panes = st.tabs(labels)
+        paths = [child._path for _, child in items]
+        for index, pane in _tab_panes(context, labels, paths, "Tabs"):
+            with pane:
+                node, child = items[index]
+                child.draw(node)
     else:
-        panes = [st.expander(label) for label in labels]
-    for container, (node, child) in zip(panes, items, strict=True):
-        with container:
-            child.draw(node)
+        for label, (node, child) in zip(labels, items, strict=True):
+            _accordion_item(child, node, label)
+
+
+def _tab_panes(context: ComponentContext, labels: list[str], identities: list, name: str):
+    navigation = context._view.navigation
+    key = context.widget_key("tabs")
+    state_key = context._view.widget_key(context._path, "selected-tab")
+    # Streamlit stores the rendered label. Retain the OpenUI identity so a label
+    # change or a newly resolved pane can move an existing selection.
+    by_label = {}
+    for label, identity in zip(labels, identities, strict=True):
+        unique = label
+        suffix = 2
+        while unique in by_label:
+            unique = f"{label} ({suffix})"
+            suffix += 1
+        by_label[unique] = identity
+    labels = list(by_label)
+    selected = next(
+        (label for label, identity in by_label.items() if identity == navigation.get(state_key)),
+        labels[0],
+    )
+
+    def change() -> None:
+        navigation[state_key] = by_label[st.session_state[key]]
+
+    if STATEFUL_TABS:
+        if not context.disabled and st.session_state.get(key) != selected:
+            st.session_state[key] = selected
+        yield from enumerate(
+            st.tabs(
+                labels,
+                default=selected,
+                key=key,
+                on_change="ignore" if context.disabled else change,
+            )
+        )
+    else:
+        if st.session_state.get(key) != selected:
+            st.session_state[key] = selected
+        current = st.radio(
+            name,
+            labels,
+            key=key,
+            horizontal=True,
+            label_visibility="collapsed",
+            on_change=None if context.disabled else change,
+            disabled=context.disabled,
+        )
+        yield labels.index(current), st.container()
+
+
+def _accordion_item(context: ComponentContext, node: Element, label: str) -> None:
+    navigation = context._view.navigation
+    key = context.widget_key("expander")
+    state_key = context._view.widget_key(context._path, "expanded")
+    expanded = navigation.get(state_key, False)
+
+    def change() -> None:
+        navigation[state_key] = st.session_state[key]
+
+    if STATEFUL_EXPANDER:
+        if not context.disabled and st.session_state.get(key) != expanded:
+            st.session_state[key] = expanded
+        with st.expander(
+            label, expanded=expanded, key=key, on_change="ignore" if context.disabled else change
+        ):
+            context.draw(node)
+    else:
+        if st.session_state.get(key) != expanded:
+            st.session_state[key] = expanded
+        if st.toggle(
+            label,
+            key=key,
+            on_change=None if context.disabled else change,
+            disabled=context.disabled,
+        ):
+            context.draw(node)
 
 
 @component("TabItem", "AccordionItem")
@@ -192,11 +278,16 @@ def carousel(context: ComponentContext, props: Props) -> None:
         return
     labels = [f"Page {index + 1}" for index in range(len(slides))]
     occurrences: Counter[str] = Counter()
-    for pane, slide in zip(st.tabs(labels), slides, strict=True):
+    groups = [
+        list(context.child_contexts(slide, slot="slides", occurrences=occurrences))
+        for slide in slides
+    ]
+    identities = [
+        group[0][1]._path if group else ("empty-slide", index) for index, group in enumerate(groups)
+    ]
+    for index, pane in _tab_panes(context, labels, identities, "Pages"):
         with pane, st.container(border=True):
-            for node, child in context.child_contexts(
-                slide, slot="slides", occurrences=occurrences
-            ):
+            for node, child in groups[index]:
                 child.draw(node)
 
 
@@ -373,15 +464,17 @@ def cards(context: ComponentContext, props: Props) -> None:
     items = list(context.child_contexts(props.get("items"), slot="items"))
     carousel = props.get("layout") == "carousel"
     if carousel and items:
-        containers = st.tabs([f"Card {index + 1}" for index in range(len(items))])
+        labels = [f"Card {index + 1}" for index in range(len(items))]
+        panes = _tab_panes(context, labels, [child._path for _, child in items], "Cards")
     else:
-        containers = [
+        panes = enumerate(
             column
             for offset in range(0, len(items), 3)
             for column in st.columns(min(3, len(items) - offset))
-        ]
-    for index, (column, (node, child)) in enumerate(zip(containers, items, strict=True)):
-        with column:
+        )
+    for index, pane in panes:
+        node, child = items[index]
+        with pane:
             child.draw(node)
             if action := props.get("action"):
                 child.button("View details", _item_action(action, node, index), primary=False)

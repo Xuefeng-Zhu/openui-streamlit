@@ -2,6 +2,8 @@ import json
 
 from streamlit.testing.v1 import AppTest
 
+from openui_streamlit._components import IMAGE_ALT_TEXT
+
 
 def test_native_labels_hints_validation_table_headers_and_image_alternatives():
     app = AppTest.from_string("""
@@ -27,8 +29,26 @@ data = Table([Col("Hub", ["Portland"]), Col("", [42])])
     assert elements[elements.index(field) + 1] is app.error[0]
     assert "Delayed" in app.warning[0].value and app.warning[0].proto.icon
     assert "⚠️ Pending" in app.markdown[0].value
-    [image] = (app.get("image") or app.get("imgs"))[0].proto.imgs
-    assert (getattr(image, "alt", "") or image.caption) == "Portland loading bay"
+    if IMAGE_ALT_TEXT:
+        [image] = (app.get("image") or app.get("imgs"))[0].proto.imgs
+        assert image.alt == "Portland loading bay"
+    else:
+        assert 'alt="Portland loading bay"' in app.get("html")[0].proto.body
     columns = json.loads(app.dataframe[0].proto.columns)
     assert columns["0"]["label"] == "Hub"
     assert columns["1"]["label"] == "Column 2"
+
+
+def test_image_alt_fallback_escapes_hostile_attribute_characters(monkeypatch):
+    monkeypatch.setattr("openui_streamlit._components.IMAGE_ALT_TEXT", False)
+    app = AppTest.from_string(r"""
+from openui_streamlit import render
+
+render(
+    'root = Image("Portland \\"dock\\" <east>", "https://example.test/file?a=1&b=2")',
+    key="image",
+)
+""").run()
+    assert not app.exception and len(app.get("html")) == 1
+    assert 'alt="Portland &quot;dock&quot; &lt;east&gt;"' in app.get("html")[0].proto.body
+    assert 'src="https://example.test/file?a=1&amp;b=2"' in app.get("html")[0].proto.body

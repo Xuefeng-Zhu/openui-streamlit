@@ -67,6 +67,7 @@ class _View:
     preview: int = 0
     reported: tuple[OpenUIError | ParseDiagnostic, ...] = ()
     requested_source: str | None = None
+    navigation: dict[str, Any] = field(default_factory=dict)
 
     def widget_key(self, path: Path, part: str, *, preview: bool = False) -> str:
         namespace = f"{self.namespace}:preview:{self.preview}" if preview else self.namespace
@@ -132,6 +133,10 @@ class ComponentContext:
         counts = Counter() if occurrences is None else occurrences
         for node in elements(value):
             identity = node.component_id or node.statement_id or node.type
+            if node.type in {"TabItem", "AccordionItem"} and isinstance(
+                item_id := node.props.get("value"), str
+            ):
+                identity = f"{node.type}:{item_id}"
             occurrence = counts[identity]
             counts[identity] += 1
             path = (*self._path, (slot, identity, occurrence))

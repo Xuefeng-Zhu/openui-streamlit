@@ -10,6 +10,7 @@ from streamlit.testing.v1 import AppTest
 from test_conformance import INTERACTIONS, case_id, check_interactions, json_file, read
 
 from openui_streamlit import Runtime, library_spec
+from openui_streamlit._components import STATEFUL_EXPANDER, STATEFUL_TABS
 from openui_streamlit._render import RENDERERS
 from openui_streamlit.lang import CallableTools
 
@@ -223,6 +224,64 @@ reset = Button("Reset", @Reset($note))
     assert app.session_state.runtime.state == {"$note": "default"}
 
 
+def test_keyed_panel_fallbacks_keep_selection_and_input_as_siblings_arrive(monkeypatch):
+    from openui_streamlit import _components
+
+    monkeypatch.setattr(_components, "STATEFUL_TABS", False)
+    monkeypatch.setattr(_components, "STATEFUL_EXPANDER", False)
+    app = _app("""
+import streamlit as st
+from openui_streamlit import render, stream
+
+source = st.session_state.source
+if st.session_state.get("restream"):
+    stream(source.splitlines(keepends=True), key="panels")
+else:
+    render(source, key="panels")
+""")
+    app.session_state.source = """
+root = Stack([intro, tabs, accordion])
+tabs = Tabs([lateTab, first, second])
+first = TabItem("first", "First tab", [TextContent("First panel")])
+second = TabItem("second", "Second tab", [Input("note", "Type a note")])
+accordion = Accordion([lateAccordion, details])
+details = AccordionItem("details", "Existing details", [TextContent("Visible details")])
+"""
+    app.run()
+    navigation = app.radio[0]
+    assert navigation.options == ["First tab", "Second tab"]
+    navigation.set_value("Second tab").run()
+    note = app.text_input[0]
+    note.set_value("Keep my note").run()
+    app.toggle[0].set_value(True).run()
+
+    app.session_state.source += """
+intro = TextContent("Late sibling")
+lateTab = TabItem("late", "Late tab", [TextContent("Late panel")])
+lateAccordion = AccordionItem("late", "Late details", [TextContent("New details")])
+"""
+    app.session_state.restream = True
+    app.run()
+    assert not app.exception
+    assert app.radio[0].options == ["Late tab", "First tab", "Second tab"]
+    assert app.text_input[0].key == note.key
+    assert app.text_input[0].value == "Keep my note"
+    assert [toggle.value for toggle in app.toggle] == [False, True]
+    assert [text.value for text in app.markdown] == ["Late sibling", "Visible details"]
+
+    app.session_state.restream = False
+    app.session_state.source = app.session_state.source.replace(
+        "tabs = Tabs([lateTab, first, second])",
+        'tabs = Tabs([TabItem("inline", "Inline tab", []), lateTab, first, second])',
+    ).replace(
+        'second = TabItem("second", "Second tab", [Input("note", "Type a note")])',
+        'second = TabItem("second", "Renamed tab", [Input("note", "Type a note")])',
+    )
+    app.run()
+    assert app.radio[0].value == "Renamed tab"
+    assert app.text_input[0].value == "Keep my note"
+
+
 def test_carousel_child_keys_survive_a_late_slide():
     app = _app("""
 import streamlit as st
@@ -237,12 +296,17 @@ choice = Button("Keep going")
 """
     app.run()
     assert not app.exception and not app.error
+    if not STATEFUL_TABS:
+        app.radio[0].set_value("Page 2").run()
     keys = [button.key for button in app.button]
-    assert len(set(keys)) == 2
+    assert len(set(keys)) == (2 if STATEFUL_TABS else 1)
     app.session_state.source += '\nlate = [TextContent("New slide")]'
     app.run()
     assert not app.exception and not app.error
-    assert len(app.tabs) == 3
+    if STATEFUL_TABS:
+        assert len(app.tabs) == 3
+    else:
+        assert app.radio[0].value == "Page 3"
     assert [button.key for button in app.button] == keys
 
 
@@ -359,7 +423,15 @@ modal = Modal("More", true, [TextContent("Details")])
     assert not app.exception
     assert not app.error
     assert len(app.dataframe) == 2
-    assert len(app.get("arrow_vega_lite_chart") or app.get("vega_lite_chart")) == 9
-    assert [tab.label for tab in app.tabs] == ["Volume", "Mix"]
-    assert app.expander[0].label == "Notes"
+    charts = app.get("arrow_vega_lite_chart") or app.get("vega_lite_chart")
+    if STATEFUL_TABS:
+        assert len(charts) == 9
+        assert [tab.label for tab in app.tabs] == ["Volume", "Mix"]
+    else:
+        assert len(charts) == 5
+        assert app.radio[0].options == ["Volume", "Mix"]
+    if STATEFUL_EXPANDER:
+        assert app.expander[0].label == "Notes"
+    else:
+        assert app.toggle[0].label == "Notes"
     assert any(markdown.value == "Details" for markdown in app.markdown)
