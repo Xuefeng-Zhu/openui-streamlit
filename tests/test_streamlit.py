@@ -10,7 +10,7 @@ from streamlit.testing.v1 import AppTest
 from test_conformance import INTERACTIONS, case_id, check_interactions, json_file, read
 
 from openui_streamlit import Runtime, library_spec
-from openui_streamlit._components import STATEFUL_EXPANDER, STATEFUL_TABS
+from openui_streamlit._components import FLEX_OPTIONS, STATEFUL_EXPANDER, STATEFUL_TABS
 from openui_streamlit._render import RENDERERS
 from openui_streamlit.lang import CallableTools
 
@@ -361,6 +361,44 @@ render('root = Stack([' + st.session_state.prefix + 'TextContent("end"), note])\
     ]
     assert app.text_input[0].key == key
     assert app.text_input[0].value == "Draft"
+
+
+@pytest.mark.parametrize("legacy", [False, True])
+def test_stack_row_layout(monkeypatch, legacy):
+    native_container, native_columns = st.container, st.columns
+    layouts = []
+    columns = []
+
+    def observe_container(**options):
+        if options.get("horizontal"):
+            layouts.append(options)
+        return native_container(**options)
+
+    def observe_columns(spec, **options):
+        columns.append(options)
+        return native_columns(spec, **options)
+
+    if legacy:
+        monkeypatch.setattr("openui_streamlit._components.FLEX_OPTIONS", {})
+    monkeypatch.setattr(st, "container", observe_container)
+    monkeypatch.setattr(st, "columns", observe_columns)
+    app = _app("""
+from openui_streamlit import render
+render('root = Stack([TextContent("Oakland"), TextContent("Portland")], '
+       '"row", "l", "center", "end", true)', key="row")
+""").run()
+    assert not app.exception and not app.error
+    assert [item.value for item in app.markdown] == ["Oakland", "Portland"]
+    if legacy or "horizontal" not in FLEX_OPTIONS:
+        assert len(app.get("column")) == 2
+        assert columns == [dict(gap="medium", vertical_alignment="center")]
+    else:
+        expected = dict(
+            horizontal=True, horizontal_alignment="right", vertical_alignment="center", gap="medium"
+        )
+        if "wrap" in FLEX_OPTIONS:
+            expected["wrap"] = True
+        assert layouts == [expected]
 
 
 def test_bound_widgets_follow_set_and_reset_with_stable_keys():

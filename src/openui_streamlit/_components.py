@@ -25,6 +25,18 @@ COMPONENTS: dict[str, Renderer] = {}
 IMAGE_ALT_TEXT = "alt" in inspect.signature(st.image).parameters
 STATEFUL_TABS = "on_change" in inspect.signature(st.tabs).parameters
 STATEFUL_EXPANDER = "on_change" in inspect.signature(st.expander).parameters
+FLEX_OPTIONS = inspect.signature(st.container).parameters
+STACK_GAPS = {
+    "none": None,
+    "xs": "xxsmall",
+    "s": "xsmall",
+    "m": "small",
+    "l": "medium",
+    "xl": "large",
+    "2xl": "xlarge",
+}
+COLUMN_GAPS = {"l": "medium", "xl": "large", "2xl": "large"}
+VERTICAL_ALIGNMENT = {"center": "center", "end": "bottom"}
 
 
 def web_url(value: Any) -> str | None:
@@ -52,11 +64,19 @@ def component(*names: str):
 
 
 def layout(
-    context: ComponentContext, value: Any, *, slot: str, row: bool = False, primitives: bool = False
+    context: ComponentContext,
+    value: Any,
+    *,
+    slot: str,
+    row: bool = False,
+    primitives: bool = False,
+    gap: str = "small",
+    vertical_alignment: str = "top",
 ) -> None:
     children = list(context.child_contexts(value, slot=slot, primitives=primitives))
     if row and len(children) > 1:
-        for column, (node, child) in zip(st.columns(len(children)), children, strict=True):
+        columns = st.columns(len(children), gap=gap, vertical_alignment=vertical_alignment)
+        for column, (node, child) in zip(columns, children, strict=True):
             with column:
                 child.draw(node)
     else:
@@ -66,13 +86,44 @@ def layout(
 
 @component("Stack")
 def stack(context: ComponentContext, props: Props) -> None:
-    layout(
-        context,
-        props.get("children"),
-        slot="children",
-        row=props.get("direction") == "row",
-        primitives=True,
-    )
+    row = props.get("direction") == "row"
+    children = props.get("children")
+    gap, align, justify = props.get("gap", "m"), props.get("align"), props.get("justify")
+    if "horizontal" not in FLEX_OPTIONS or (
+        not row and not {"gap", "align", "justify"}.intersection(props)
+    ):
+        layout(
+            context,
+            children,
+            slot="children",
+            row=row,
+            primitives=True,
+            gap=COLUMN_GAPS.get(gap, "small"),
+            vertical_alignment=VERTICAL_ALIGNMENT.get(align, "top"),
+        )
+        return
+    wrap = bool(props.get("wrap"))
+    horizontal = {"center": "center", "end": "right"}.get(justify if row else align, "left")
+    vertical = VERTICAL_ALIGNMENT.get(align if row else justify, "top")
+    if justify == "between" and not wrap:
+        if row:
+            horizontal = "distribute"
+        else:
+            vertical = "distribute"
+    if row and align == "stretch":
+        vertical = "distribute"
+    options = {
+        "horizontal": row,
+        "horizontal_alignment": horizontal,
+        "vertical_alignment": vertical,
+        "gap": STACK_GAPS.get(gap, "small")
+        if "wrap" in FLEX_OPTIONS
+        else (None if gap == "none" else COLUMN_GAPS.get(gap, "small")),
+    }
+    if row and "wrap" in FLEX_OPTIONS:
+        options["wrap"] = wrap
+    with st.container(**options):
+        layout(context, children, slot="children", primitives=True)
 
 
 @component("Card")

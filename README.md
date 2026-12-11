@@ -35,6 +35,24 @@ name = Input("name", "Type your name")
 render(source, key="welcome")
 ```
 
+### Stack layout
+
+```openui
+root = Stack([TextContent("Oakland"), TextContent("Portland")], "row", "l", "center", "end", true)
+```
+
+Current Streamlit uses native flex layout for Stack rows, with gaps, alignment,
+justification and wrapping. Baseline alignment and around and evenly
+justification use the native start position. A wrapping row with between
+justification also uses start, matching React.
+
+On Streamlit 1.40, Stack rows use equal-width columns. Row gaps map to the
+available small (`none` through `m`), medium (`l`), and large (`xl` and `2xl`)
+gaps. Row alignment supports top, center, and bottom, with baseline and stretch
+using top. Justification follows the fixed column widths. Narrow screens follow
+native column stacking regardless of the wrap setting. Vertical Stacks use
+Streamlit's default vertical flow and spacing. [Streamlit 1.40 columns](https://docs.streamlit.io/1.40.0/develop/api-reference/layout/st.columns)
+
 ## Replay and live chat
 
 **Replay (offline)** streams a recorded Mistral GLM Flash response. Change the
