@@ -61,3 +61,46 @@ else:
     app.run()
     assert [element.label for element in app.expander] == [diagnostics.label]
     assert len(app.session_state.issues) == 2
+
+
+def test_component_failure_is_inline_and_leaves_siblings_interactive():
+    app = AppTest.from_string(r"""
+import streamlit as st
+from openui_streamlit import Library, render
+
+library = Library()
+
+def bad(context, props, children):
+    if st.session_state.broken:
+        raise ValueError("broken component")
+    context.container.markdown("Recovered component")
+
+library.register("BadWidget", render=bad)
+render(
+    'root = Stack([TextContent("Before"), bad, Input("note", "Type here")])\nbad = BadWidget()',
+    key="broken", library=library, debug=True, on_error=st.session_state.issues.append,
+)
+""")
+    app.session_state.broken = True
+    app.session_state.issues = []
+    app.run()
+    assert not app.exception
+    assert app.markdown[0].value == "Before"
+    assert app.error[0].value == "BadWidget: broken component"
+    (issue,) = app.session_state.issues
+    assert (issue.source, issue.code, issue.statement_id, issue.component) == (
+        "runtime",
+        "render-error",
+        "bad",
+        "BadWidget",
+    )
+    assert json.loads(app.json[0].value)["errors"] == [issue.as_dict()]
+    app.text_input[0].set_value("Still interactive").run()
+    assert len(app.session_state.issues) == 1
+
+    app.session_state.broken = False
+    app.run()
+    assert not app.exception and not app.error
+    assert [item.value for item in app.markdown] == ["Before", "Recovered component"]
+    assert app.text_input[0].value == "Still interactive"
+    assert json.loads(app.json[0].value)["errors"] == []

@@ -89,6 +89,7 @@ class ComponentContext:
     help: str = ""
     node: Element | None = None
     container: DeltaGenerator | None = None
+    _errors: list[OpenUIError] = field(default_factory=list)
 
     @property
     def runtime(self) -> Runtime:
@@ -146,14 +147,21 @@ class ComponentContext:
         )
         renderer = RENDERERS.get(node.type)
         context = replace(self, node=node)
-        if custom is not None:
-            container = st.container()
-            with container:
-                custom(replace(context, container=container), node.props)
-        elif renderer is not None:
-            renderer(context, node.props)
-        else:
-            st.warning(f"Unsupported OpenUI component: {node.type}", icon="⚠️")
+        try:
+            if custom is not None:
+                container = st.container()
+                with container:
+                    custom(replace(context, container=container), node.props)
+            elif renderer is not None:
+                renderer(context, node.props)
+            else:
+                st.warning(f"Unsupported OpenUI component: {node.type}", icon="⚠️")
+        except Exception as exc:
+            message = f"{node.type}: {exc or type(exc).__name__}"
+            self._errors.append(
+                OpenUIError("runtime", "render-error", message, node.statement_id, node.type)
+            )
+            st.error(message, icon="❌")
 
     def button(
         self,
@@ -253,12 +261,18 @@ def _view(
     return view
 
 
-def _draw(slot, context: ComponentContext, frame: Frame, *, preview: bool = False) -> None:
+def _draw(
+    slot, context: ComponentContext, frame: Frame, *, preview: bool = False
+) -> list[OpenUIError]:
     if preview:
         context._view.preview += 1
+    errors: list[OpenUIError] = []
     with slot.container():
         fields = tuple(fields_in(frame.root, context.runtime))
-        replace(context, disabled=preview, fields=fields).children(frame.root, slot="root")
+        replace(context, disabled=preview, fields=fields, _errors=errors).children(
+            frame.root, slot="root"
+        )
+    return errors
 
 
 def _loading(statuses: dict[str, str]) -> list[str]:
@@ -297,7 +311,7 @@ def _finish(body, context: ComponentContext, *, on_error: ErrorHandler | None, d
     asyncio.run(settle())
     frame = runtime.frame
     assert frame is not None
-    _draw(body, context, frame, preview=not frame.program.final)
+    component_errors = _draw(body, context, frame, preview=not frame.program.final)
     with status.container():
         for error in frame.errors:
             if error.severity == "warning":
@@ -317,6 +331,8 @@ def _finish(body, context: ComponentContext, *, on_error: ErrorHandler | None, d
                 st.caption(f"✓ {name} · Complete")
         for url in view.links:
             st.link_button("Open link", url)
+    if component_errors:
+        frame = replace(frame, errors=(*frame.errors, *component_errors))
     _inspect(view, frame, on_error=on_error, debug=debug)
     delay = runtime.query_refresh_in()
     if delay is not None:
