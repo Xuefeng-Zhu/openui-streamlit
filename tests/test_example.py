@@ -1,12 +1,27 @@
 """Run the offline example as a Streamlit app."""
 
+import re
 from pathlib import Path
 
 from streamlit.testing.v1 import AppTest
 
+CHECKOUT = Path(__file__).resolve().parents[1]
+
+
+def test_readme_hello_snippet(tmp_path):
+    readme = (CHECKOUT / "README.md").read_text(encoding="utf-8")
+    snippet = re.search(r"```python\n(.*?)\n```", readme, flags=re.DOTALL)
+    assert snippet is not None
+    hello = tmp_path / "hello.py"
+    hello.write_text(snippet[1], encoding="utf-8")
+    app = AppTest.from_file(str(hello), default_timeout=20).run()
+    assert not app.exception
+    assert app.markdown[0].value == "Welcome"
+    assert app.text_input[0].placeholder == "Type your name"
+
 
 def test_example_replay_handles_filter_submission_and_opens_live_chat():
-    example = Path(__file__).resolve().parents[1] / "examples" / "app.py"
+    example = CHECKOUT / "examples" / "app.py"
     app = AppTest.from_file(str(example), default_timeout=20).run()
     assert not app.exception
     assert app.sidebar.radio[0].value == "Replay (offline)"
