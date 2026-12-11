@@ -469,19 +469,28 @@ modal = Modal("More", true, [TextContent("Details")])
 def test_dependent_query_recovers_after_retry_and_refreshes_after_its_parent(monkeypatch):
     from streamlit.delta_generator import DeltaGenerator
 
+    from openui_streamlit import _render
     from openui_streamlit.lang import tools
 
     clock = [100.0]
     monkeypatch.setattr(tools, "monotonic", lambda: clock[0])
     loading = []
+    previews = []
     info = DeltaGenerator.info
+    draw = _render._draw
 
     def observe(slot, body, **options):
         if body.startswith("Loading "):
             loading.append(body)
         return info(slot, body, **options)
 
+    def observe_preview(slot, context, frame, *, preview=False):
+        if preview:
+            previews.append((frame.root.props["text"], context.runtime.tool_statuses()))
+        return draw(slot, context, frame, preview=preview)
+
     monkeypatch.setattr(DeltaGenerator, "info", observe)
+    monkeypatch.setattr(_render, "_draw", observe_preview)
     app = _app("""
 import streamlit as st
 from openui_streamlit import render
@@ -490,7 +499,7 @@ st.session_state.setdefault("calls", [])
 async def shipment_count():
     calls = st.session_state.calls
     calls.append("parent")
-    if calls.count("parent") == 1:
+    if calls.count("parent") in {1, 3}:
         raise ValueError("Warehouse unavailable")
     return {"count": calls.count("parent")}
 
@@ -516,6 +525,18 @@ inventory = Query("shipment_count", {}, {count: 0}, 5)
     assert app.session_state.calls == ["parent", "parent", ("child", 2)]
     clock[0] += 5
     app.run()
+    assert app.error[0].value == "Warehouse unavailable"
+    assert app.markdown[0].value == "Shipments: 2"
+    assert app.session_state.calls == ["parent", "parent", ("child", 2), "parent"]
+    assert ("Shipments: 2", {"summary": "success", "inventory": "refetching"}) in previews
+    app.button[0].click().run()
     assert not app.error
-    assert app.markdown[0].value == "Shipments: 3"
-    assert app.session_state.calls == ["parent", "parent", ("child", 2), "parent", ("child", 3)]
+    assert app.markdown[0].value == "Shipments: 4"
+    assert app.session_state.calls == [
+        "parent",
+        "parent",
+        ("child", 2),
+        "parent",
+        "parent",
+        ("child", 4),
+    ]
