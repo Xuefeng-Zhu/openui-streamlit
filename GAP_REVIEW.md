@@ -55,6 +55,40 @@ to reproduce the two workloads. [Benchmark](scripts/benchmark_stream.py)
 
 ## Live model check
 
+### Mistral GLM Flash
+
+On 2026-12-11 UTC, the example streamed `zai-glm-5-3-flash` from
+`https://api.mistral.ai/v1` with an 8,192-token completion budget and
+`reasoning_effort="low"`. The probe measured the first evaluated frame with
+visible content from request start and the time through stream completion.
+Edits apply in one step after the patch stream ends. Streamlit AppTest then
+mounted each result and exercised its controls.
+
+| Example | First frame | Total stream | Parse errors | Runtime errors | Rendered in Streamlit |
+| --- | ---: | ---: | ---: | ---: | --- |
+| Dashboard with KPIs, chart, table, draft form and follow-up button | 1.58 s | 3.29 s | 0 | 0 | **Yes.** Three metrics, a bar chart, the requested table values and a draft field. |
+| Validated handoff form | 1.53 s | 1.86 s | 0 | 0 | **Yes.** Required, short-note and malformed-email checks blocked submission. A valid note reached the assistant action with the optional email blank. |
+| Query-backed hub list | 1.67 s | 2.26 s | 0 | 0 | **Yes.** The table showed all three hubs, then Oakland and Portland after selecting Coastal. |
+| In-place chart edit | 1.62 s | 1.62 s | 0 | 0 | **Yes.** The bar chart became a line chart and the typed handoff note stayed. |
+
+A wire probe with the default reasoning effort returned `delta.content`
+lists with `thinking` parts and reported reasoning tokens in
+`completion_tokens_details`. The sampled chunks did not use
+`reasoning_content` or `reasoning` fields. The client passes string content
+and typed text parts to OpenUI and skips thinking parts and extra reasoning
+fields. Mistral returned HTTP 400 for `reasoning_effort="none"` and named
+`low`, `high` and `max` as supported values. A short probe using `low`
+reported zero reasoning tokens. [Mistral Chat Completions API](https://docs.mistral.ai/api/endpoint/chat) · [Mistral reasoning modes](https://docs.mistral.ai/resources/cookbooks/mistral-reasoning)
+
+Initial responses misplaced a validation rule on `FormControl` and used
+invalid KPI card arguments. The prompts now demonstrate validation on the
+input and use `Card([MetricIndicatorInline(...)])` for each KPI. The form
+prompt specifies the two root children to avoid extra actions.
+The successful hub query is the default offline replay.
+[GLM Flash recording](examples/replays/mistral-glm-flash-shipments.replay.json) · [Live probe](scripts/check_live.py)
+
+### Nebius
+
 On 2026-12-11 UTC, the package's `LLM` client streamed three fulfillment prompts
 from Nebius using `Qwen/Qwen3-30B-A3B-Instruct-2507`. The probe processed the SSE
 text deltas through `StreamingParser` and the OpenUI runtime, then mounted each
@@ -71,8 +105,8 @@ An earlier query response returned a UI with three `EntityList` row schema
 errors and zero parse errors. It passed a number into a string slot and used
 the `@Each` loop variable outside the template. The library prompt now explains
 both constraints, and the example explicitly requests a three-column table.
-The successful filtered query stream is saved with its model, date and prompt
-as the default labeled offline replay. [Recorded query stream](examples/replays/nebius-shipments.replay.json) · [Replay test](tests/test_example.py)
+The successful filtered query stream remains available as the labeled Nebius
+offline replay. [Recorded query stream](examples/replays/nebius-shipments.replay.json) · [Replay test](tests/test_example.py)
 
 ## Deliberate non-goals and host limits
 
