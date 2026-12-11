@@ -1,0 +1,109 @@
+# OpenUI Streamlit
+
+Render [OpenUI Lang](https://github.com/thesysdev/openui) as native Streamlit
+widgets. Mount an existing program, replay text chunks, or stream answers from
+an OpenAI-compatible endpoint into a chat.
+
+## Quickstart
+
+```sh
+pip install openui-streamlit
+```
+
+Save this as `hello.py` and run `streamlit run hello.py`.
+
+```python
+import streamlit as st
+from openui_streamlit import render
+
+st.title("OpenUI in Streamlit")
+source = """
+root = Stack([title, name])
+title = TextContent("Welcome")
+name = Input("name", "Type your name")
+"""
+render(source, key="welcome")
+```
+
+From this repository's checkout, run the fulfillment example.
+
+```sh
+streamlit run examples/app.py
+```
+
+## Replay and live chat
+
+**Replay (offline)** loads a saved response in chunks and uses sample shipment
+data. Change the region, enter a handoff note, and save it to try a query, form
+validation, and a mutation. The replay needs no API credentials.
+
+**Live LLM** uses the same Python tools and generates fresh answers. Say what
+you want to see in the chat input. Fill a generated form and use a follow-up
+button to send its values back to the model. Use **Edit this answer** for local
+changes to an existing answer. A failed request offers a retry, while any
+completed answer remains interactive. The sidebar's **System prompt** shows
+the instructions sent for new answers.
+
+Set these values in the environment or in `.streamlit/secrets.toml`.
+Environment variables take precedence.
+
+| Setting | Default |
+| --- | --- |
+| `OPENUI_BASE_URL` | `https://api.tokenfactory.nebius.com/v1/` |
+| `OPENUI_API_KEY` | Optional for endpoints that accept unauthenticated requests |
+| `OPENUI_MODEL` | `Qwen/Qwen3-30B-A3B-Instruct-2507` |
+
+For your own live chat, call `openui_streamlit.chat(key="my-chat", tools=my_tools)`.
+Pass `llm=LLM(base_url=..., api_key=..., model=...)` to configure a client
+explicitly.
+
+## Feature matrix
+
+| Feature | Streamlit behavior |
+| --- | --- |
+| Components | Native layouts, charts, tables, dialogs, forms, and buttons for the bundled library |
+| Streaming | Progressive previews with controls enabled after the stream finishes |
+| Actions and forms | Persistent values, `$state`, validation, tool mutations, and `@ToAssistant` with form context |
+| Patches | `view.apply_patch(text)` implements OpenUI Lang §7 and preserves form values, state, and unchanged query results |
+| Tools | Sync and async callables, opt-in pandas DataFrame queries, and custom providers |
+| Extensions | `Library.register`, `Library.function`, and `Library.action` extend the parser and the system prompt |
+| Theming | Native controls follow Streamlit. Chart overrides accept `theme="dark"` or a mapping with `base`, `primaryColor`, `textColor`, or `backgroundColor` |
+| Accessibility | Native field labels and help, named inline validation, status icons and text, table headers, and image alt text or captions |
+| Diagnostics | Positioned parser rejections, an `on_error` callback, and a `debug=True` inspector |
+
+`render` and `stream` return the view's runtime. Call `apply_patch` from a widget
+callback to display the patched program on the next rerun. Pass
+`on_error(issue)` as a callback to receive each new `ParseDiagnostic` or
+`OpenUIError`. The **OpenUI debug** expander shows source, tree, state, tool
+status, and errors.
+
+Register a component with `Library.register("ComponentName", props, render=fn)`.
+The function receives `(ctx, props, children)`. Use `ctx.container` for native
+widgets, `ctx.widget_key()` for stable keys, `ctx.get_state()` and
+`ctx.set_state()` for state, `ctx.dispatch()` for actions, and
+`ctx.children(children)` to render child components. Pass the same library to
+`render`, `stream`, `chat`, and `prompt(library=..., tools=...)`. Run
+`streamlit run examples/custom_component.py` to try a custom slider, function,
+and action.
+
+## Tools and MCP
+
+Pass a callable, a sequence of named callables, or a name-to-callable mapping
+as `tools=`. Arguments are taken from OpenUI `Query` and `Mutation` objects.
+Tool type hints and docstrings generate the model-facing descriptions. Use
+`async def` for tools that access Streamlit session state because synchronous
+tools run in a worker thread.
+
+`PythonTools(my_tools, dataframes={"shipments": df})` adds
+`query_shipments(where=..., columns=..., limit=...)`. It returns `rows` and
+`total`, the number of rows matching the filters before applying the limit.
+
+For an MCP server, connect an MCP client and pass a provider that returns the
+available tool names from `names()` and implements
+`async call(name, args)`. Return the tool's JSON-compatible result or raise an
+exception for a failed call. Implement `describe()` to supply the tool
+descriptors with `name`, `description`, `inputSchema`, and `outputSchema` for
+prompt generation. The caller owns the MCP connection, authentication, and
+session lifetime.
+
+See [NOTES.md](NOTES.md) for component mappings and verification results.
