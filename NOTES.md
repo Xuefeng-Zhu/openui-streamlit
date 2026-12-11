@@ -10,9 +10,11 @@ uv pip install -e .
 .venv/bin/streamlit run examples/app.py
 ```
 
-The sidebar starts in **Replay (offline)**. The saved stream uses sample shipment
-data. Changing the region reruns the query. Saving a valid handoff runs a mutation,
-adds a user turn to the chat, and clears the note.
+The sidebar starts in **Replay (offline)** with the **Model replay · Shipment
+hubs** recording from Nebius Qwen3-30B. Changing the region reruns the query
+against sample shipment data. Select **Sample replay · Fulfillment and handoff**
+to exercise validation and mutations. Saving a valid handoff adds a user turn
+to the chat and clears the note.
 
 Select **Live LLM** to generate answers with an OpenAI-compatible endpoint.
 Configuration and the custom component example are in [README.md](README.md).
@@ -30,16 +32,19 @@ signatures from the OpenUI TypeScript library export at
   Each view stores its runtime, including `$state` and form values, under its
   key in `st.session_state`. Native widget callbacks write through to the runtime.
   Widget keys use the component or statement identity, its path, and its occurrence.
+  Tab selection and accordion expansion use the OpenUI item identity. Keyed
+  radios and toggles provide equivalent navigation on older Streamlit versions.
 - `stream(chunks, key=...)` accepts synchronous or asynchronous text deltas and
   draws previews into an `st.empty()` slot. A separate, tool-free runtime renders
-  provisional frames and omits unresolved array children. Disabled preview
+  provisional frames and omits unresolved array children. The renderer coalesces
+  bursts and flushes buffered asynchronous deltas during a pause. Disabled preview
   widgets use distinct keys. A successful stream commits to the mounted runtime
   and uses the same widget keys as `render`. On interruption, `StreamError.runtime`
   carries the completed view or the last drawable preview.
 - The runtime starts queries at stream end, refreshes them on dependency changes,
-  and awaits mutations in action order. The renderer shows loading, completion,
-  and error status. Failed queries have a native **Retry** button. Timed query
-  refresh uses `st.fragment`.
+  and awaits mutations in action order. Dependent queries show loading while
+  waiting for their first inputs. Refreshes retain the last successful data.
+  Failed queries have a native **Retry** button. Timed refresh uses `st.fragment`.
 - Keyed form fields show inline errors for the nine OpenUI validation rules.
   Primary submit actions are enabled when the form is valid. The runtime handles
   `@Set`, `@Reset`, and `@Run`. `@ToAssistant` and custom events reach
@@ -54,9 +59,11 @@ signatures from the OpenUI TypeScript library export at
   reads the active component, function, and action signatures. `PythonTools`
   adapts sync and async callables, tool providers, and explicitly registered
   DataFrames, and supplies tool descriptions for the prompt.
-- The parser diagnostics expander shows original source positions without
-  removing valid UI. `on_error` reports new issues. The opt-in debug expander
-  shows source, the evaluated tree, state, tool statuses, and errors.
+- The parser diagnostics expander shows original source positions. A failing
+  component shows an inline error while its siblings stay usable. `on_error`
+  reports new issues. The opt-in debug expander shows the source, evaluated tree,
+  state, form values, tool statuses, and errors. It retains source, timing, and
+  tree snapshots for the most recent 32 rendered stream previews.
 
 ## Component mapping
 
@@ -66,7 +73,7 @@ signatures from the OpenUI TypeScript library export at
 | `CardHeader`, `InlineHeader` | `st.subheader` and `st.caption` |
 | `TextContent`, `MarkDownRenderer` | `st.markdown` or `st.caption` for small text |
 | `Callout`, `TextCallout` | `st.info`, `st.success`, `st.warning`, or `st.error` |
-| `Image`, `ImageBlock`, `ImageGallery` | `st.image` with alt text or captions, and `st.columns` for galleries |
+| `Image`, `ImageBlock`, `ImageGallery` | `st.image` with alt text or an escaped HTML image on older Streamlit, and `st.columns` for galleries |
 | `CodeBlock`, `Separator` | `st.code` and `st.divider` |
 | `Table`, `Col` | `st.dataframe` with native column headers and a row-actions expander when needed |
 | `EditableTable` | `st.data_editor` with typed columns and save/discard buttons |
@@ -81,8 +88,8 @@ signatures from the OpenUI TypeScript library export at
 | `CheckBoxGroup`, `SwitchGroup` | `st.checkbox` and `st.toggle` |
 | `SelectItem`, `RadioItem`, `CheckBoxItem`, `SwitchItem`, `ChipItem`, `OptionCard` | Options for the parent input, with native text and images for standalone items |
 | `Button`, `Buttons`, `IconButton` | `st.button`, `st.columns` for groups, and `st.link_button` for URL actions |
-| `Tabs`, `TabItem`, `Accordion`, `AccordionItem` | Content panes in `st.tabs` or `st.expander` |
-| `Carousel` | Numbered `st.tabs` with a bordered slide container |
+| `Tabs`, `TabItem`, `Accordion`, `AccordionItem` | Keyed `st.tabs` and `st.expander`, with radio and toggle fallbacks |
+| `Carousel` | Numbered tabs or a radio selector with a bordered slide container |
 | `Steps`, `StepsItem`, `ListBlock`, `ListItem`, `EntityList` | Native text, images, and action buttons, with columns for entity rows |
 | `TagBlock`, `Tag`, `Icon`, `Label` | Markdown badges and Material icons, and plain text labels |
 | `Text`, `BoldText`, `IconText`, `ImageText`, `ImageTextLarge` | `st.text`, `st.caption`, `st.markdown`, and `st.image` |
@@ -102,7 +109,8 @@ signatures from the OpenUI TypeScript library export at
 | Additional Phase 1 AppTest cases, including the offline example | 9 / 9 |
 | Fixture directory matches the adjacent OpenUI checkout byte for byte | 1 / 1 |
 | Phase 2 tests | 19 / 19 |
-| Total pytest | 112 / 112 |
+| Additional Phase 3 tests | 9 / 9 |
+| Total pytest | 121 / 121 |
 
 The additional AppTest cases cover progressive text, disabled previews, final
 batch equivalence, form validation, stable keys, state reset, range sliders,
@@ -122,19 +130,28 @@ tests exercise sync and async callables, DataFrames, and provider descriptors.
 | 3.12.16 | 1.40.0 | 1.68.0 |
 
 All four combinations passed locally. Streamlit 1.40.0 emits an Altair theme
-deprecation warning. Ruff lint and format checks passed. `uv build` produced the
-wheel and source distribution, and both examples passed AppTest with the wheel
-installed in a fresh virtual environment.
+deprecation warning. Ruff lint and format checks passed. `uv build --offline`
+produced the wheel and source distribution.
 
-## Remaining work
+Chromium verified keyboard navigation, focus inside native dialogs, an image
+with an accessible name, opening a link, and retaining the tab, accordion,
+typed text, and editor changes across a restream on Streamlit 1.40 and 1.68.
+The browser also observed at least two timed dependent-query updates without
+input on each version.
+Nebius Qwen3-30B produced a dashboard, a validating form, and a query-backed
+list with zero parse or runtime errors on the verified run. The live probe
+checked form submission and the query filter. The 200-line AppTest benchmark
+recorded 153 previews at 22.2 FPS with 20 ms between deltas and a 25.3 ms
+retained rerun. [Browser probe](scripts/check_navigation.py) · [Gap review and live results](GAP_REVIEW.md)
 
-- Live provider credentials and browser screenshots are outside the current
-  verification. Browser checks for keyboard navigation, dialog dismissal,
-  editing table cells, and opening links remain pending.
+## Host limits
+
+- Streamlit 1.40 gives dialogs a generic accessible name. Its explicit
+  **Close dialog** button updates the bound state. Current Streamlit exposes the
+  dialog title and updates the state on native dismissal.
 - Native widgets follow the Streamlit app theme. Per-view theme overrides apply
   to charts. The browser's selected theme is available to Python on Streamlit
   versions that expose `st.context.theme`.
 - MCP callers provide their own client through the documented tool-provider
-  protocol. Carousel navigation uses tabs and option cards use native selection
-  widgets. On older Streamlit versions a standalone URL button opens the link
-  without a Python click callback.
+  protocol. Option cards use native selection widgets. On older Streamlit
+  versions a standalone URL button opens the link directly in the browser.
