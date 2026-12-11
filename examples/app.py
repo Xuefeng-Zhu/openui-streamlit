@@ -9,7 +9,10 @@ import streamlit as st
 
 from openui_streamlit import chat, prompt, render, stream
 
-RECORDING = Path(__file__).with_name("fulfillment.replay.json")
+RECORDINGS = {
+    "Model replay · Shipment hubs": "replays/nebius-shipments.replay.json",
+    "Sample replay · Fulfillment and handoff": "fulfillment.replay.json",
+}
 
 LIVE_PROMPTS = {
     "dashboard": "Build a compact fulfillment dashboard. Put a bar chart and a table directly "
@@ -17,7 +20,8 @@ LIVE_PROMPTS = {
     "and Portland 344. Use those values directly.",
     "form": "Build a handoff form with a required note of at least 10 characters, an optional "
     "email validated as email, and a button that sends the handoff details to the assistant "
-    "without calling a tool.",
+    'without calling a tool. The email field can use Input("email", "name@example.com", "email", '
+    "{email: true}).",
     "query": "Use the load_shipments tool to build a query-backed list of hubs. Let me choose all, "
     "coastal or inland, and show the hub name, shipment count and on-time rate from the query rows.",
 }
@@ -47,8 +51,8 @@ HUBS: list[Hub] = [
 ]
 
 
-def replay():
-    for frame in json.loads(RECORDING.read_text(encoding="utf-8"))["frames"]:
+def replay(recording):
+    for frame in recording["frames"]:
         sleep(frame["pause"])
         yield frame["delta"]
 
@@ -87,18 +91,25 @@ def main():
         chat(key="fulfillment", tools=TOOLS)
         return
 
-    st.sidebar.caption("Replay a saved OpenUI response with sample shipment data.")
+    selected = st.sidebar.selectbox("Recording", list(RECORDINGS))
+    filename = RECORDINGS[selected]
+    path = Path(__file__).parent / filename
+    recording = json.loads(path.read_text(encoding="utf-8"))
+    if "model" in recording:
+        st.sidebar.caption(f"Recorded model response · {recording['model']} · {recording['date']}")
     replay_clicked = st.sidebar.button("Replay response")
     st.session_state.setdefault("turns", [])
-    if replay_clicked or "replay_runtime" not in st.session_state:
-        st.session_state.replay_runtime = stream(
-            replay(),
-            key="fulfillment",
+    runtimes = st.session_state.setdefault("replay_runtimes", {})
+    key = f"fulfillment:{filename}"
+    if replay_clicked or key not in runtimes:
+        runtimes[key] = stream(
+            replay(recording),
+            key=key,
             tools=TOOLS,
             on_action=on_action,
         )
     else:
-        render(st.session_state.replay_runtime, key="fulfillment", tools=TOOLS, on_action=on_action)
+        render(runtimes[key], key=key, tools=TOOLS, on_action=on_action)
 
     if st.session_state.handoffs:
         with st.expander("Saved handoffs", expanded=True):

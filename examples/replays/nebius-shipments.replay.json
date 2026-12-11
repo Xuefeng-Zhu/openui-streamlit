@@ -1,0 +1,1019 @@
+{
+  "model": "Qwen/Qwen3-30B-A3B-Instruct-2507",
+  "date": "2026-12-11",
+  "prompt": "Use the load_shipments tool to build a query-backed list of hubs. Let me choose all, coastal or inland, and show the hub name, shipment count and on-time rate from the query rows.",
+  "frames": [
+    {
+      "delta": "root",
+      "pause": 0.12
+    },
+    {
+      "delta": " =",
+      "pause": 0.0002
+    },
+    {
+      "delta": " Stack",
+      "pause": 0.0127
+    },
+    {
+      "delta": "([",
+      "pause": 0.012
+    },
+    {
+      "delta": "title",
+      "pause": 0.0138
+    },
+    {
+      "delta": ",",
+      "pause": 0.0153
+    },
+    {
+      "delta": " filter",
+      "pause": 0.0111
+    },
+    {
+      "delta": "Section",
+      "pause": 0.0154
+    },
+    {
+      "delta": ",",
+      "pause": 0.0116
+    },
+    {
+      "delta": " hub",
+      "pause": 0.0139
+    },
+    {
+      "delta": "List",
+      "pause": 0.0279
+    },
+    {
+      "delta": "])\n",
+      "pause": 0.0004
+    },
+    {
+      "delta": "title",
+      "pause": 0.0112
+    },
+    {
+      "delta": " =",
+      "pause": 0.0129
+    },
+    {
+      "delta": " Text",
+      "pause": 0.0132
+    },
+    {
+      "delta": "Content",
+      "pause": 0.0128
+    },
+    {
+      "delta": "(\"",
+      "pause": 0.0143
+    },
+    {
+      "delta": "Sh",
+      "pause": 0.0144
+    },
+    {
+      "delta": "ipment",
+      "pause": 0.0131
+    },
+    {
+      "delta": " H",
+      "pause": 0.0111
+    },
+    {
+      "delta": "ubs",
+      "pause": 0.014
+    },
+    {
+      "delta": "\",",
+      "pause": 0.0128
+    },
+    {
+      "delta": " \"",
+      "pause": 0.0121
+    },
+    {
+      "delta": "large",
+      "pause": 0.0133
+    },
+    {
+      "delta": "-heavy",
+      "pause": 0.0127
+    },
+    {
+      "delta": "\")\n",
+      "pause": 0.0133
+    },
+    {
+      "delta": "filter",
+      "pause": 0.0156
+    },
+    {
+      "delta": "Section",
+      "pause": 0.0116
+    },
+    {
+      "delta": " =",
+      "pause": 0.012
+    },
+    {
+      "delta": " Stack",
+      "pause": 0.0185
+    },
+    {
+      "delta": "([",
+      "pause": 0.0099
+    },
+    {
+      "delta": "Label",
+      "pause": 0.0631
+    },
+    {
+      "delta": "(\"",
+      "pause": 0.0075
+    },
+    {
+      "delta": "Region",
+      "pause": 0.0118
+    },
+    {
+      "delta": "\"),",
+      "pause": 0.014
+    },
+    {
+      "delta": " region",
+      "pause": 0.0117
+    },
+    {
+      "delta": "Select",
+      "pause": 0.0132
+    },
+    {
+      "delta": "],",
+      "pause": 0.0136
+    },
+    {
+      "delta": " \"",
+      "pause": 0.0125
+    },
+    {
+      "delta": "row",
+      "pause": 0.0128
+    },
+    {
+      "delta": "\",",
+      "pause": 0.0131
+    },
+    {
+      "delta": " \"",
+      "pause": 0.0131
+    },
+    {
+      "delta": "m",
+      "pause": 0.0124
+    },
+    {
+      "delta": "\",",
+      "pause": 0.0126
+    },
+    {
+      "delta": " \"",
+      "pause": 0.0137
+    },
+    {
+      "delta": "center",
+      "pause": 0.012
+    },
+    {
+      "delta": "\",",
+      "pause": 0.0132
+    },
+    {
+      "delta": " \"",
+      "pause": 0.0134
+    },
+    {
+      "delta": "start",
+      "pause": 0.0138
+    },
+    {
+      "delta": "\")\n",
+      "pause": 0.0115
+    },
+    {
+      "delta": "region",
+      "pause": 0.0137
+    },
+    {
+      "delta": "Select",
+      "pause": 0.0118
+    },
+    {
+      "delta": " =",
+      "pause": 0.0135
+    },
+    {
+      "delta": " Select",
+      "pause": 0.014
+    },
+    {
+      "delta": "(\"",
+      "pause": 0.0118
+    },
+    {
+      "delta": "region",
+      "pause": 0.0148
+    },
+    {
+      "delta": "\",",
+      "pause": 0.0119
+    },
+    {
+      "delta": " region",
+      "pause": 0.0153
+    },
+    {
+      "delta": "Options",
+      "pause": 0.0099
+    },
+    {
+      "delta": ",",
+      "pause": 0.0131
+    },
+    {
+      "delta": " \"",
+      "pause": 0.0125
+    },
+    {
+      "delta": "Select",
+      "pause": 0.013
+    },
+    {
+      "delta": " region",
+      "pause": 0.0133
+    },
+    {
+      "delta": "\",",
+      "pause": 0.0122
+    },
+    {
+      "delta": " null",
+      "pause": 0.015
+    },
+    {
+      "delta": ",",
+      "pause": 0.0119
+    },
+    {
+      "delta": " $",
+      "pause": 0.0139
+    },
+    {
+      "delta": "region",
+      "pause": 0.0137
+    },
+    {
+      "delta": ")\n",
+      "pause": 0.0149
+    },
+    {
+      "delta": "region",
+      "pause": 0.066
+    },
+    {
+      "delta": "Options",
+      "pause": 0.0075
+    },
+    {
+      "delta": " =",
+      "pause": 0.0122
+    },
+    {
+      "delta": " [",
+      "pause": 0.014
+    },
+    {
+      "delta": "Select",
+      "pause": 0.0131
+    },
+    {
+      "delta": "Item",
+      "pause": 0.013
+    },
+    {
+      "delta": "(\"",
+      "pause": 0.014
+    },
+    {
+      "delta": "all",
+      "pause": 0.0136
+    },
+    {
+      "delta": "\",",
+      "pause": 0.016
+    },
+    {
+      "delta": " \"",
+      "pause": 0.0143
+    },
+    {
+      "delta": "All",
+      "pause": 0.0128
+    },
+    {
+      "delta": "\"),",
+      "pause": 0.0117
+    },
+    {
+      "delta": " Select",
+      "pause": 0.0118
+    },
+    {
+      "delta": "Item",
+      "pause": 0.0139
+    },
+    {
+      "delta": "(\"",
+      "pause": 0.0125
+    },
+    {
+      "delta": "co",
+      "pause": 0.0151
+    },
+    {
+      "delta": "ast",
+      "pause": 0.0663
+    },
+    {
+      "delta": "al",
+      "pause": 0.0103
+    },
+    {
+      "delta": "\",",
+      "pause": 0.0086
+    },
+    {
+      "delta": " \"",
+      "pause": 0.0141
+    },
+    {
+      "delta": "Co",
+      "pause": 0.0148
+    },
+    {
+      "delta": "ast",
+      "pause": 0.0128
+    },
+    {
+      "delta": "al",
+      "pause": 0.0138
+    },
+    {
+      "delta": "\"),",
+      "pause": 0.0143
+    },
+    {
+      "delta": " Select",
+      "pause": 0.015
+    },
+    {
+      "delta": "Item",
+      "pause": 0.0117
+    },
+    {
+      "delta": "(\"",
+      "pause": 0.013
+    },
+    {
+      "delta": "in",
+      "pause": 0.0167
+    },
+    {
+      "delta": "land",
+      "pause": 0.0114
+    },
+    {
+      "delta": "\",",
+      "pause": 0.0155
+    },
+    {
+      "delta": " \"",
+      "pause": 0.0108
+    },
+    {
+      "delta": "In",
+      "pause": 0.0145
+    },
+    {
+      "delta": "land",
+      "pause": 0.0132
+    },
+    {
+      "delta": "\")]\n",
+      "pause": 0.0121
+    },
+    {
+      "delta": "$",
+      "pause": 0.0143
+    },
+    {
+      "delta": "region",
+      "pause": 0.0128
+    },
+    {
+      "delta": " =",
+      "pause": 0.0188
+    },
+    {
+      "delta": " \"",
+      "pause": 0.0066
+    },
+    {
+      "delta": "all",
+      "pause": 0.0134
+    },
+    {
+      "delta": "\"\n",
+      "pause": 0.0144
+    },
+    {
+      "delta": "data",
+      "pause": 0.0128
+    },
+    {
+      "delta": " =",
+      "pause": 0.0136
+    },
+    {
+      "delta": " Query",
+      "pause": 0.0126
+    },
+    {
+      "delta": "(\"",
+      "pause": 0.014
+    },
+    {
+      "delta": "load",
+      "pause": 0.0122
+    },
+    {
+      "delta": "_ship",
+      "pause": 0.0133
+    },
+    {
+      "delta": "ments",
+      "pause": 0.0148
+    },
+    {
+      "delta": "\",",
+      "pause": 0.0668
+    },
+    {
+      "delta": " {",
+      "pause": 0.0658
+    },
+    {
+      "delta": "region",
+      "pause": 0.0044
+    },
+    {
+      "delta": ":",
+      "pause": 0.0135
+    },
+    {
+      "delta": " $",
+      "pause": 0.0138
+    },
+    {
+      "delta": "region",
+      "pause": 0.0149
+    },
+    {
+      "delta": "},",
+      "pause": 0.0132
+    },
+    {
+      "delta": " {",
+      "pause": 0.0134
+    },
+    {
+      "delta": "rows",
+      "pause": 0.0148
+    },
+    {
+      "delta": ":",
+      "pause": 0.0139
+    },
+    {
+      "delta": " [],",
+      "pause": 0.0146
+    },
+    {
+      "delta": " count",
+      "pause": 0.0114
+    },
+    {
+      "delta": ":",
+      "pause": 0.0135
+    },
+    {
+      "delta": " ",
+      "pause": 0.0128
+    },
+    {
+      "delta": "0",
+      "pause": 0.0147
+    },
+    {
+      "delta": ",",
+      "pause": 0.0113
+    },
+    {
+      "delta": " shipped",
+      "pause": 0.013
+    },
+    {
+      "delta": ":",
+      "pause": 0.0132
+    },
+    {
+      "delta": " ",
+      "pause": 0.0138
+    },
+    {
+      "delta": "0",
+      "pause": 0.0144
+    },
+    {
+      "delta": "},",
+      "pause": 0.0155
+    },
+    {
+      "delta": " ",
+      "pause": 0.0612
+    },
+    {
+      "delta": "3",
+      "pause": 0.0641
+    },
+    {
+      "delta": "0",
+      "pause": 0.0049
+    },
+    {
+      "delta": ")\n",
+      "pause": 0.0118
+    },
+    {
+      "delta": "hub",
+      "pause": 0.0132
+    },
+    {
+      "delta": "List",
+      "pause": 0.0144
+    },
+    {
+      "delta": " =",
+      "pause": 0.0113
+    },
+    {
+      "delta": " Table",
+      "pause": 0.0142
+    },
+    {
+      "delta": "([",
+      "pause": 0.0258
+    },
+    {
+      "delta": "Col",
+      "pause": 0.0032
+    },
+    {
+      "delta": "(\"",
+      "pause": 0.0213
+    },
+    {
+      "delta": "Hub",
+      "pause": 0.0055
+    },
+    {
+      "delta": "\",",
+      "pause": 0.0119
+    },
+    {
+      "delta": " data",
+      "pause": 0.0133
+    },
+    {
+      "delta": ".rows",
+      "pause": 0.0148
+    },
+    {
+      "delta": ".name",
+      "pause": 0.0624
+    },
+    {
+      "delta": "),",
+      "pause": 0.0129
+    },
+    {
+      "delta": " Col",
+      "pause": 0.007
+    },
+    {
+      "delta": "(\"",
+      "pause": 0.0137
+    },
+    {
+      "delta": "Ship",
+      "pause": 0.0127
+    },
+    {
+      "delta": "ments",
+      "pause": 0.0146
+    },
+    {
+      "delta": "\",",
+      "pause": 0.0114
+    },
+    {
+      "delta": " data",
+      "pause": 0.0129
+    },
+    {
+      "delta": ".rows",
+      "pause": 0.0141
+    },
+    {
+      "delta": ".orders",
+      "pause": 0.0125
+    },
+    {
+      "delta": ",",
+      "pause": 0.0141
+    },
+    {
+      "delta": " \"",
+      "pause": 0.0119
+    },
+    {
+      "delta": "number",
+      "pause": 0.014
+    },
+    {
+      "delta": "\"),",
+      "pause": 0.0138
+    },
+    {
+      "delta": " Col",
+      "pause": 0.012
+    },
+    {
+      "delta": "(\"",
+      "pause": 0.0126
+    },
+    {
+      "delta": "On",
+      "pause": 0.0137
+    },
+    {
+      "delta": "-Time",
+      "pause": 0.0134
+    },
+    {
+      "delta": " Rate",
+      "pause": 0.0122
+    },
+    {
+      "delta": "\",",
+      "pause": 0.0126
+    },
+    {
+      "delta": " data",
+      "pause": 0.0133
+    },
+    {
+      "delta": ".rows",
+      "pause": 0.0137
+    },
+    {
+      "delta": ".on",
+      "pause": 0.0136
+    },
+    {
+      "delta": "Time",
+      "pause": 0.0139
+    },
+    {
+      "delta": ")])\n",
+      "pause": 0.0125
+    },
+    {
+      "delta": "hub",
+      "pause": 0.0133
+    },
+    {
+      "delta": "List",
+      "pause": 0.0139
+    },
+    {
+      "delta": "Empty",
+      "pause": 0.0121
+    },
+    {
+      "delta": " =",
+      "pause": 0.0133
+    },
+    {
+      "delta": " Text",
+      "pause": 0.0178
+    },
+    {
+      "delta": "Content",
+      "pause": 0.0083
+    },
+    {
+      "delta": "(\"",
+      "pause": 0.0138
+    },
+    {
+      "delta": "No",
+      "pause": 0.0156
+    },
+    {
+      "delta": " hubs",
+      "pause": 0.0123
+    },
+    {
+      "delta": " found",
+      "pause": 0.0125
+    },
+    {
+      "delta": " for",
+      "pause": 0.0139
+    },
+    {
+      "delta": " this",
+      "pause": 0.0136
+    },
+    {
+      "delta": " region",
+      "pause": 0.0128
+    },
+    {
+      "delta": ".\",",
+      "pause": 0.0123
+    },
+    {
+      "delta": " \"",
+      "pause": 0.0129
+    },
+    {
+      "delta": "small",
+      "pause": 0.0145
+    },
+    {
+      "delta": "\")\n",
+      "pause": 0.0119
+    },
+    {
+      "delta": "hub",
+      "pause": 0.0139
+    },
+    {
+      "delta": "List",
+      "pause": 0.0126
+    },
+    {
+      "delta": " =",
+      "pause": 0.0143
+    },
+    {
+      "delta": " @",
+      "pause": 0.014
+    },
+    {
+      "delta": "Count",
+      "pause": 0.0118
+    },
+    {
+      "delta": "(data",
+      "pause": 0.0139
+    },
+    {
+      "delta": ".rows",
+      "pause": 0.0131
+    },
+    {
+      "delta": ")",
+      "pause": 0.0141
+    },
+    {
+      "delta": " >",
+      "pause": 0.0123
+    },
+    {
+      "delta": " ",
+      "pause": 0.0147
+    },
+    {
+      "delta": "0",
+      "pause": 0.0129
+    },
+    {
+      "delta": " ?",
+      "pause": 0.0624
+    },
+    {
+      "delta": " Table",
+      "pause": 0.0055
+    },
+    {
+      "delta": "([",
+      "pause": 0.0139
+    },
+    {
+      "delta": "Col",
+      "pause": 0.016
+    },
+    {
+      "delta": "(\"",
+      "pause": 0.012
+    },
+    {
+      "delta": "Hub",
+      "pause": 0.0657
+    },
+    {
+      "delta": "\",",
+      "pause": 0.0064
+    },
+    {
+      "delta": " data",
+      "pause": 0.012
+    },
+    {
+      "delta": ".rows",
+      "pause": 0.0146
+    },
+    {
+      "delta": ".name",
+      "pause": 0.0111
+    },
+    {
+      "delta": "),",
+      "pause": 0.0134
+    },
+    {
+      "delta": " Col",
+      "pause": 0.0145
+    },
+    {
+      "delta": "(\"",
+      "pause": 0.0622
+    },
+    {
+      "delta": "Ship",
+      "pause": 0.015
+    },
+    {
+      "delta": "ments",
+      "pause": 0.004
+    },
+    {
+      "delta": "\",",
+      "pause": 0.0162
+    },
+    {
+      "delta": " data",
+      "pause": 0.0131
+    },
+    {
+      "delta": ".rows",
+      "pause": 0.0116
+    },
+    {
+      "delta": ".orders",
+      "pause": 0.0127
+    },
+    {
+      "delta": ",",
+      "pause": 0.0151
+    },
+    {
+      "delta": " \"",
+      "pause": 0.0117
+    },
+    {
+      "delta": "number",
+      "pause": 0.0149
+    },
+    {
+      "delta": "\"),",
+      "pause": 0.0118
+    },
+    {
+      "delta": " Col",
+      "pause": 0.0138
+    },
+    {
+      "delta": "(\"",
+      "pause": 0.0141
+    },
+    {
+      "delta": "On",
+      "pause": 0.0133
+    },
+    {
+      "delta": "-Time",
+      "pause": 0.0137
+    },
+    {
+      "delta": " Rate",
+      "pause": 0.0122
+    },
+    {
+      "delta": "\",",
+      "pause": 0.0142
+    },
+    {
+      "delta": " data",
+      "pause": 0.0127
+    },
+    {
+      "delta": ".rows",
+      "pause": 0.0134
+    },
+    {
+      "delta": ".on",
+      "pause": 0.0143
+    },
+    {
+      "delta": "Time",
+      "pause": 0.0139
+    },
+    {
+      "delta": ")])",
+      "pause": 0.0663
+    },
+    {
+      "delta": " :",
+      "pause": 0.0067
+    },
+    {
+      "delta": " Text",
+      "pause": 0.013
+    },
+    {
+      "delta": "Content",
+      "pause": 0.0127
+    },
+    {
+      "delta": "(\"",
+      "pause": 0.0154
+    },
+    {
+      "delta": "No",
+      "pause": 0.0137
+    },
+    {
+      "delta": " hubs",
+      "pause": 0.0184
+    },
+    {
+      "delta": " found",
+      "pause": 0.0631
+    },
+    {
+      "delta": " for",
+      "pause": 0.0642
+    },
+    {
+      "delta": " this",
+      "pause": 0.006
+    },
+    {
+      "delta": " region",
+      "pause": 0.014
+    },
+    {
+      "delta": ".\",",
+      "pause": 0.0153
+    },
+    {
+      "delta": " \"",
+      "pause": 0.0134
+    },
+    {
+      "delta": "small",
+      "pause": 0.0138
+    },
+    {
+      "delta": "\")",
+      "pause": 0.0143
+    }
+  ]
+}
