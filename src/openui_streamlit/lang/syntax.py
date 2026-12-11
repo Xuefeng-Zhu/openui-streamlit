@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 from collections.abc import Iterator
 from dataclasses import dataclass
@@ -16,7 +17,6 @@ _NUMBER = re.compile(r"-?[0-9]+(?:\.[0-9]+)?(?:[eE][+-]?[0-9]*)?")
 _CLOSE = {"(": ")", "[": "]", "{": "}"}
 _VALUES = {"name", "state", "literal", "number", ")", "]"}
 _ESCAPES = {"n": "\n", "t": "\t", "\\": "\\", "'": "'"}
-_JSON_ESCAPES = {**_ESCAPES, '"': '"', "/": "/", "r": "\r", "b": "\b", "f": "\f"}
 
 
 def _content_spans(source: str, *, final: bool) -> list[tuple[int, int]]:
@@ -187,7 +187,6 @@ class Token:
 
 def _string(source: str, start: int) -> tuple[Token, bool]:
     quote = source[start]
-    escapes = _JSON_ESCAPES if quote == '"' else _ESCAPES
     index = start + 1
     value: list[str] = []
     closed = False
@@ -200,20 +199,17 @@ def _string(source: str, start: int) -> tuple[Token, bool]:
         if char == "\\" and index < len(source):
             char = source[index]
             index += 1
-            if (
-                quote == '"'
-                and char == "u"
-                and re.fullmatch("[0-9a-fA-F]{4}", source[index : index + 4])
-            ):
-                char = chr(int(source[index : index + 4], 16))
-                index += 4
-            else:
-                char = escapes.get(char, char) if quote == '"' or char != '"' else char
-        value.append(char)
-    # Merge UTF-16 surrogate pairs written as consecutive unicode escapes.
-    decoded = (
-        "".join(value).encode("utf-16-le", "surrogatepass").decode("utf-16-le", "surrogatepass")
-    )
+            char = _ESCAPES.get(char, char)
+        if quote == "'":
+            value.append(char)
+    if quote == '"':
+        raw = source[start:index]
+        try:
+            decoded = json.loads(raw if closed else raw + '"')
+        except json.JSONDecodeError:
+            decoded = raw[1:].removesuffix('"')
+    else:
+        decoded = "".join(value)
     return Token("literal", decoded, start, index), not closed
 
 

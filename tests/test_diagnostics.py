@@ -1,8 +1,9 @@
 import json
 
+import pytest
 from streamlit.testing.v1 import AppTest
 
-from openui_streamlit import library_spec
+from openui_streamlit import Runtime, library_spec
 from openui_streamlit.lang import StreamingParser, parse
 
 SOURCE = (
@@ -27,6 +28,27 @@ def test_diagnostics_recover_and_keep_original_stream_positions():
         (4, 3, "rejected text // original"),
         (5, 3, "broken = [1,"),
     ]
+
+
+@pytest.mark.parametrize(
+    ("tail", "rest", "preview", "final"),
+    [
+        (r"C:\q", "", r"C:\q", r"C:\q"),
+        (r"C:\u12", "", r"C:\u12", r"C:\u12"),
+        (r"C:\u26", "03", r"C:\u26", "C:☃"),
+    ],
+)
+def test_double_quoted_escapes_preserve_raw_text_until_valid(tail, rest, preview, final):
+    library = library_spec()
+    runtime = Runtime(library)
+    parser = StreamingParser(library)
+    first = 'root = TextContent("' + tail
+    last = rest + '")'
+    assert runtime.load(parser.push(first)).root.props["text"] == preview
+    assert runtime.load(parser.push(last)).root.props["text"] == final
+    program = parser.end()
+    assert program == parse(first + last, library)
+    assert runtime.load(program).root.props["text"] == final
 
 
 def test_diagnostics_and_debug_keep_the_valid_streamlit_tree_visible():
