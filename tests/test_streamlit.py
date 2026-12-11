@@ -194,6 +194,36 @@ st.session_state.runtime = stream(
     assert app.session_state.runtime.source.endswith('End of stream")')
 
 
+def test_async_stream_flushes_a_buffered_preview_while_waiting_for_more_deltas(monkeypatch):
+    from openui_streamlit import _render
+
+    draw = _render._draw
+
+    def observe(slot, context, frame, *, preview=False):
+        if preview and frame.root.props["text"] == "First response":
+            st.session_state.visible.set()
+        return draw(slot, context, frame, preview=preview)
+
+    monkeypatch.setattr(_render, "monotonic", lambda: 1.0)
+    monkeypatch.setattr(_render, "_draw", observe)
+    app = _app(r"""
+import asyncio
+import streamlit as st
+from openui_streamlit import stream
+
+async def chunks():
+    st.session_state.visible = asyncio.Event()
+    yield 'root = TextContent("First'
+    yield ' response'
+    await asyncio.wait_for(st.session_state.visible.wait(), timeout=2)
+    yield ' complete")\n'
+
+stream(chunks(), key="paused")
+""").run()
+    assert not app.exception and not app.error
+    assert [item.value for item in app.markdown] == ["First response complete"]
+
+
 def test_inline_validation_blocks_primary_submit():
     app = _app("""
 import streamlit as st

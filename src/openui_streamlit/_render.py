@@ -483,7 +483,24 @@ def stream(
             publish_preview()
 
     async def consume() -> None:
-        async for chunk in chunks:
+        iterator = aiter(chunks)
+        end = object()
+        while True:
+            if not pending:
+                chunk = await anext(iterator, end)
+            else:
+                incoming = asyncio.ensure_future(anext(iterator, end))
+                try:
+                    done, _ = await asyncio.wait((incoming,), timeout=next_preview - monotonic())
+                    if not done:
+                        publish_preview()
+                    chunk = await incoming
+                finally:
+                    if not incoming.done():
+                        incoming.cancel()
+                        await asyncio.gather(incoming, return_exceptions=True)
+            if chunk is end:
+                return
             push(chunk)
 
     try:
