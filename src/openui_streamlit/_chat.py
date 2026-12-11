@@ -63,14 +63,17 @@ def _edit_answer(
         with st.form(f"{key}:edit-form", clear_on_submit=True):
             instruction = st.text_input("Describe the change", key=f"{key}:edit")
             submitted = st.form_submit_button("Apply edit")
-        retry = False
-        if turn.edit_failure is not None:
-            st.error(f"Edit failed. {turn.edit_failure}", icon="⚠️")
-            retry = st.button("Retry edit", key=f"{key}:retry-edit")
+        status, retry_slot = st.empty(), st.empty()
+        retry = turn.edit_failure is not None and retry_slot.button(
+            "Retry edit", key=f"{key}:retry-edit"
+        )
         if submitted and instruction.strip():
             turn.edit_instruction = instruction.strip()
         elif not retry:
+            if turn.edit_failure is not None:
+                status.error(f"Edit failed. {turn.edit_failure}", icon="⚠️")
             return
+        retry_slot.empty()
 
         async def collect() -> str:
             request: Message = {"role": "user", "content": turn.edit_instruction}

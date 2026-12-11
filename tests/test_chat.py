@@ -149,6 +149,7 @@ def test_chat_edits_one_answer_in_place_and_retries_an_interrupted_patch():
 
     next(button for button in app.button if button.label == "Retry edit").click().run()
     assert not app.exception and not app.error
+    assert all(button.label != "Retry edit" for button in app.button)
     assert len(app.chat_message) == 2
     assert [item.value for item in app.markdown] == [
         "Build the report",
