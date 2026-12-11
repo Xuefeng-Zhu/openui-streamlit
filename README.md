@@ -33,9 +33,10 @@ streamlit run examples/app.py
 
 ## Replay and live chat
 
-**Replay (offline)** loads a saved response in chunks and uses sample shipment
-data. Change the region, enter a handoff note, and save it to try a query, form
-validation, and a mutation. The replay needs no API credentials.
+**Replay (offline)** streams a recorded Mistral GLM Flash response. Change the
+region to refetch the sample shipment rows. Choose **Sample replay ·
+Fulfillment and handoff** to try form validation and save a handoff note
+through a Python tool. The replays need no API credentials.
 
 ### Live mode
 
@@ -64,6 +65,28 @@ The **Recording** menu includes the earlier Nebius response for offline use.
 For your own live chat, call `openui_streamlit.chat(key="my-chat", tools=my_tools)`.
 Pass `llm=LLM(base_url=..., api_key=..., model=...)` to configure a client
 explicitly.
+
+## Demo screenshots
+
+| Dashboard streamed from GLM Flash | Inline form validation |
+| --- | --- |
+| ![Shipment metrics, bar chart, hub table and follow-up button](docs/screenshots/dashboard.png) | ![Malformed email with an inline error and disabled submit button](docs/screenshots/validation.png) |
+| **Query-backed region filter** | **In-place chart edit** |
+| ![Coastal filter showing Oakland and Portland](docs/screenshots/query.png) | ![Line chart and preserved handoff draft](docs/screenshots/edit.png) |
+| **Custom feedback component** | **Dark mode** |
+| ![Feedback slider and its component definition in the system prompt](docs/screenshots/custom-component.png) | ![Sample fulfillment replay in dark mode](docs/screenshots/dark-theme.png) |
+
+### Record the demo
+
+With Playwright, Chromium and `ffprobe` installed, run
+`python docs/video/record.py`. Set `OPENUI_API_KEY` to your Mistral API key
+for the live shots. The recorder uses the bundled Chromium and shared libraries
+in the workspace when available. To record selected scenes, pass their names,
+for example `python docs/video/record.py dashboard edit`.
+
+The recorder writes 1920×1080 WebM files, cue JSON and `SHOTS.md` to the sibling
+`openui-streamlit-videos/footage/` directory. It saves the README screenshots in
+`docs/screenshots/`.
 
 ## Feature matrix
 
