@@ -101,3 +101,62 @@ st.text(bool(client._api_key))
         "secretly-configured-model",
         "True",
     ]
+
+
+def test_chat_edits_one_answer_in_place_and_retries_an_interrupted_patch():
+    from test_patch import SOURCE
+
+    requests, calls = [], []
+
+    def report():
+        calls.append("report")
+        return "Live report"
+
+    def respond(request):
+        requests.append(json.loads(request.content)["messages"])
+        if len(requests) == 1:
+            return sse(SOURCE)
+        if len(requests) == 2:
+            return sse('heading = TextContent("Unfinished', finish=None)
+        return sse('heading = TextContent("Edited report")')
+
+    app = AppTest.from_string(CHAT_APP)
+    app.session_state.llm = LLM(transport=httpx.MockTransport(respond))
+    app.session_state.tool = report
+    app.session_state.errors = []
+    app.run()
+    app.chat_input[0].set_value("Build the report").run()
+    [edit] = app.expander
+    assert edit.label == "Edit this answer"
+    widget_keys = [field.key for field in app.text_input[:2]]
+    app.text_input[0].set_value("Draft note").run()
+    app.text_input[1].set_value("coastal").run()
+    app.text_input[2].set_value("Retitle the report")
+    next(button for button in app.button if button.label == "Apply edit").click().run()
+    assert not app.exception
+    assert [item.value for item in app.markdown] == [
+        "Build the report",
+        "Original report",
+        "Live report",
+        "coastal",
+    ]
+    assert "Edit failed" in app.error[0].value
+    assert app.session_state.errors[0].code == "edit-interrupted"
+    assert "## Edit Mode" in requests[1][0]["content"]
+    assert "report()" in requests[1][0]["content"]
+    assert requests[1][-2] == {"role": "assistant", "content": SOURCE.strip()}
+    assert requests[1][-1] == {"role": "user", "content": "Retitle the report"}
+
+    next(button for button in app.button if button.label == "Retry edit").click().run()
+    assert not app.exception and not app.error
+    assert len(app.chat_message) == 2
+    assert [item.value for item in app.markdown] == [
+        "Build the report",
+        "Edited report",
+        "Live report",
+        "coastal",
+    ]
+    assert [field.value for field in app.text_input[:2]] == ["Draft note", "coastal"]
+    assert [field.key for field in app.text_input[:2]] == widget_keys
+    assert calls == ["report"]
+    assert requests[1] == requests[2]

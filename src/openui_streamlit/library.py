@@ -332,12 +332,17 @@ def prompt(
             if inline_mode
             else "Respond using OpenUI Lang. Return only the OpenUI program."
         )
+    entry_rule = (
+        f"When changing the entry, update `root = {root}(...)`."
+        if edit_mode
+        else f"Define `root = {root}(...)` on the first line."
+    )
     sections = [
         preamble,
         f"""## Syntax Rules
 
 1. Write one statement per line using `identifier = expression`.
-2. Define `root = {root}(...)` on the first line.
+2. {entry_rule}
 3. Expressions include strings, numbers, booleans, null, arrays, objects and component calls.
 4. Use references to other statements. Every UI statement must be reachable from root.
 5. Pass arguments positionally. Omit trailing optional arguments and use null to skip an intermediate optional argument.
