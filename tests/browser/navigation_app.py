@@ -42,3 +42,29 @@ if values:
     st.text(f"Saved item: {values[0]['values'][0]}")
 st.caption(f"Dialog state {'open' if runtime.state['$dialogOpen'] else 'closed'}")
 st.caption(f"Navigation run {st.session_state.runs}")
+
+
+def start_timed_query():
+    st.session_state.refresh_count = 0
+
+
+async def inventory():
+    st.session_state.refresh_count += 1
+    return {"count": st.session_state.refresh_count}
+
+
+async def summary(count):
+    return {"text": f"Refresh count: {count}"}
+
+
+st.button("Start timed query", on_click=start_timed_query)
+if "refresh_count" in st.session_state:
+    render(
+        """
+root = TextContent(status.text)
+status = Query("summary", {count: stock.count}, {text: "Waiting for inventory"})
+stock = Query("inventory", {}, {count: 0}, 0.5)
+""",
+        key="timed-query",
+        tools={"inventory": inventory, "summary": summary},
+    )

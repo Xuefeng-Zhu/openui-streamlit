@@ -110,9 +110,12 @@ def main() -> None:
             page.keyboard.press("Escape")
         expect(dialog).to_be_hidden()
         expect(page.get_by_text("Dialog state closed", exact=True)).to_be_visible()
+        page.get_by_role("button", name="Start timed query").press("Enter")
+        refreshed = page.get_by_text(re.compile(r"^Refresh count: (?:[3-9]|[1-9]\d+)$"))
+        expect(refreshed).to_be_visible(timeout=20_000)
         assert not page.get_by_test_id("stException").count()
         print(
-            "Navigation and editor state survived. Image, link and dialog keyboard checks passed."
+            "Navigation and editor state survived. Image, link, dialog and timed query checks passed."
         )
 
 
