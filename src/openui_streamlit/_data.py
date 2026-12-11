@@ -185,6 +185,29 @@ def _series(props: Props) -> pd.DataFrame:
     return pd.DataFrame(records, columns=["Label", "Series", "Value"])
 
 
+def _show_chart(context: ComponentContext, chart: alt.TopLevelMixin) -> None:
+    theme = context.theme
+    if theme.override_chart_style:
+        text = theme.text_color
+        chart = (
+            chart.configure(background=theme.background_color)
+            .configure_view(stroke=None)
+            .configure_axis(
+                labelColor=text,
+                titleColor=text,
+                domainColor=text,
+                tickColor=text,
+                gridColor=text,
+                gridOpacity=0.2,
+            )
+            .configure_legend(labelColor=text, titleColor=text)
+            .configure_title(color=text)
+        )
+    if theme.categorical_colors:
+        chart = chart.configure_range(category=list(theme.categorical_colors))
+    st.altair_chart(chart, theme=None if theme.override_chart_style else "streamlit")
+
+
 def _cartesian(context: ComponentContext, props: Props) -> None:
     assert context.node is not None
     kind = context.node.type
@@ -197,7 +220,8 @@ def _cartesian(context: ComponentContext, props: Props) -> None:
     variant = props.get("variant")
 
     if (
-        labels == sorted(labels)
+        context.theme.uses_native_charts
+        and labels == sorted(labels)
         and kind in {"LineChart", "AreaChart"}
         and variant in (None, "linear")
     ):
@@ -249,7 +273,7 @@ def _cartesian(context: ComponentContext, props: Props) -> None:
             chart = chart.mark_line(interpolate=interpolation, point=True)
         else:
             chart = chart.mark_area(interpolate=interpolation, opacity=0.7)
-    st.altair_chart(chart.properties(height=max(80, height)))
+    _show_chart(context, chart.properties(height=max(80, height)))
 
 
 def _scatter(context: ComponentContext, props: Props) -> None:
@@ -266,15 +290,30 @@ def _scatter(context: ComponentContext, props: Props) -> None:
     if data["Z"].notna().any():
         the_size = "Z"
         data["Z"] = data["Z"].fillna(data["Z"].median()).clip(lower=0)
-    st.scatter_chart(
-        data,
-        x="X",
-        y="Y",
-        color="Series",
-        size=the_size,
-        x_label=props.get("xLabel"),
-        y_label=props.get("yLabel"),
-    )
+    if context.theme.uses_native_charts:
+        st.scatter_chart(
+            data,
+            x="X",
+            y="Y",
+            color="Series",
+            size=the_size,
+            x_label=props.get("xLabel"),
+            y_label=props.get("yLabel"),
+        )
+    else:
+        chart = (
+            alt.Chart(data)
+            .mark_circle()
+            .encode(
+                x=alt.X("X:Q", title=props.get("xLabel")),
+                y=alt.Y("Y:Q", title=props.get("yLabel")),
+                color="Series:N",
+                tooltip=["Series:N", "X:Q", "Y:Q"],
+            )
+        )
+        if the_size:
+            chart = chart.encode(size="Z:Q", tooltip=["Series:N", "X:Q", "Y:Q", "Z:Q"])
+        _show_chart(context, chart)
 
 
 def _pie(context: ComponentContext, props: Props) -> None:
@@ -296,7 +335,7 @@ def _pie(context: ComponentContext, props: Props) -> None:
     elif kind == "RadialChart":
         data["Weight"] = 1
         chart = (
-            chart.mark_arc(innerRadius=18, stroke="white")
+            chart.mark_arc(innerRadius=18)
             .encode(
                 theta=alt.Theta("Weight:Q", stack=True),
                 radius=alt.Radius("Value:Q", scale=alt.Scale(type="sqrt", rangeMin=28)),
@@ -314,7 +353,7 @@ def _pie(context: ComponentContext, props: Props) -> None:
             )
             .properties(height=280)
         )
-    st.altair_chart(chart)
+    _show_chart(context, chart)
 
 
 def _radar(context: ComponentContext, props: Props) -> None:
@@ -330,7 +369,7 @@ def _radar(context: ComponentContext, props: Props) -> None:
     )
     grid = (
         alt.Chart(axes)
-        .mark_rule(color="#808080", opacity=0.35)
+        .mark_rule(color=context.theme.text_color, opacity=0.35)
         .encode(
             x2="X:Q",
             y2="Y:Q",
@@ -338,7 +377,11 @@ def _radar(context: ComponentContext, props: Props) -> None:
             y=alt.datum(0),
         )
     )
-    text = alt.Chart(axes.assign(X=axes.X * 1.12, Y=axes.Y * 1.12)).mark_text().encode(text="Label")
+    text = (
+        alt.Chart(axes.assign(X=axes.X * 1.12, Y=axes.Y * 1.12))
+        .mark_text(color=context.theme.text_color)
+        .encode(text="Label")
+    )
     bounds = alt.Scale(domain=[-1.28, 1.28])
     data["Order"] = data.Label.map({label: index for index, label in enumerate(labels)})
     data["X"] = data.Label.map(lambda label: math.sin(angles[label])) * data.Value / maximum
@@ -356,7 +399,7 @@ def _radar(context: ComponentContext, props: Props) -> None:
         x=alt.X("X:Q", scale=bounds, axis=None),
         y=alt.Y("Y:Q", scale=bounds, axis=None),
     )
-    st.altair_chart(chart.properties(height=320))
+    _show_chart(context, chart.properties(height=320))
 
 
 def _record(context: ComponentContext, props: Props) -> None:

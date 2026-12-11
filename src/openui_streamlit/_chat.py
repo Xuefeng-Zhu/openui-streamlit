@@ -11,6 +11,7 @@ from typing import Any
 import streamlit as st
 
 from ._render import ActionHandler, ErrorHandler, StreamError, render, stream
+from ._theme import ThemeOverride
 from .lang import LibrarySpec, OpenUIError, Runtime
 from .lang.syntax import message_content
 from .library import Library, prompt
@@ -102,6 +103,7 @@ def chat(
     on_action: ActionHandler | None = None,
     on_error: ErrorHandler | None = None,
     debug: bool = False,
+    theme: ThemeOverride | None = None,
 ) -> None:
     """Mount a native chat in the current container, keeping answer widgets live."""
     namespace = f"openui:chat:{key}"
@@ -135,6 +137,7 @@ def chat(
                 on_action=handle_action,
                 on_error=on_error,
                 debug=debug,
+                theme=theme,
             )
             user: Message = {"role": "user", "content": turn.content}
             if turn.pending:

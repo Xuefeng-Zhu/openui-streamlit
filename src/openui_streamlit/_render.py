@@ -17,6 +17,7 @@ from streamlit.delta_generator import DeltaGenerator
 from ._components import COMPONENTS, web_url
 from ._data import DATA_COMPONENTS
 from ._inputs import FORM_COMPONENTS, fields_in
+from ._theme import Theme, ThemeOverride, resolve_theme
 from .lang import (
     Action,
     ActionStep,
@@ -80,6 +81,7 @@ class ComponentContext:
     _library: Library | LibrarySpec | None
     _handler: ActionHandler | None
     _path: Path
+    theme: Theme
     disabled: bool = False
     form: str | None = None
     fields: tuple[Field, ...] = ()
@@ -378,6 +380,7 @@ def render(
     on_action: ActionHandler | None = None,
     on_error: ErrorHandler | None = None,
     debug: bool = False,
+    theme: ThemeOverride | None = None,
 ) -> Runtime:
     """Render a program and return its patchable runtime. Report new final-frame issues."""
     supplied = source_or_runtime if isinstance(source_or_runtime, Runtime) else None
@@ -388,9 +391,8 @@ def render(
             view.pending.clear()
             view.runtime.load(source_or_runtime)
         view.requested_source = source_or_runtime
-    _finish(
-        st.empty(), ComponentContext(view, library, on_action, ()), on_error=on_error, debug=debug
-    )
+    context = ComponentContext(view, library, on_action, (), resolve_theme(theme))
+    _finish(st.empty(), context, on_error=on_error, debug=debug)
     return view.runtime
 
 
@@ -403,12 +405,13 @@ def stream(
     on_action: ActionHandler | None = None,
     on_error: ErrorHandler | None = None,
     debug: bool = False,
+    theme: ThemeOverride | None = None,
 ) -> Runtime:
     """Render deltas and return the final runtime, or raise StreamError on interruption."""
     view = _view(key, library, tools, None)
     runtime = view.runtime
     parser = StreamingParser(runtime.library)
-    context = ComponentContext(view, library, on_action, ())
+    context = ComponentContext(view, library, on_action, (), resolve_theme(theme))
     preview = replace(view, runtime=runtime.preview())
     preview_context = replace(context, _view=preview)
     body = st.empty()
