@@ -10,8 +10,8 @@ def test_example_replay_handles_filter_submission_and_opens_live_chat():
     app = AppTest.from_file(str(example), default_timeout=20).run()
     assert not app.exception
     assert app.sidebar.radio[0].value == "Replay (offline)"
-    assert app.sidebar.selectbox[0].value == "Model replay · Shipment hubs"
-    assert "Qwen/Qwen3-30B-A3B-Instruct-2507" in app.sidebar.caption[0].value
+    assert app.sidebar.selectbox[0].value == "Mistral GLM Flash · Shipment hubs"
+    assert "zai-glm-5-3-flash" in app.sidebar.caption[0].value
     assert app.dataframe[0].value["0"].tolist() == ["Oakland", "Reno", "Portland"]
     app.selectbox[0].set_value("coastal").run()
     assert app.dataframe[0].value["0"].tolist() == ["Oakland", "Portland"]

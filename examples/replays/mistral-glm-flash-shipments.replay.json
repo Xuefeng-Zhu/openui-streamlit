@@ -1,0 +1,195 @@
+{
+  "model": "zai-glm-5-3-flash",
+  "date": "2026-12-11",
+  "prompt": "Use load_shipments to build a query-backed list of hubs. Bind a standalone Select labeled \"Region\" to $region, initially \"all\", with All, Coastal and Inland options. Changing the selection should refetch automatically without a button. Show a TextContent with the query count in the form \"Hubs: \" + data.count, and a table with Hub, Shipments, and On-time columns using the query rows.",
+  "frames": [
+    {
+      "delta": "root",
+      "pause": 0.12
+    },
+    {
+      "delta": " = Stack([header",
+      "pause": 0.0002
+    },
+    {
+      "delta": ", region",
+      "pause": 0.0002
+    },
+    {
+      "delta": "Select, count",
+      "pause": 0.0075
+    },
+    {
+      "delta": "Text, hubs",
+      "pause": 0.016
+    },
+    {
+      "delta": "Table])\nheader",
+      "pause": 0.0153
+    },
+    {
+      "delta": " = Inline",
+      "pause": 0.0151
+    },
+    {
+      "delta": "Header(\"Hub",
+      "pause": 0.0172
+    },
+    {
+      "delta": " Ship",
+      "pause": 0.0126
+    },
+    {
+      "delta": "ments\", \"Sh",
+      "pause": 0.0119
+    },
+    {
+      "delta": "ipment volumes by",
+      "pause": 0.0185
+    },
+    {
+      "delta": " hub,",
+      "pause": 0.0113
+    },
+    {
+      "delta": " filtered by region\")\nregion",
+      "pause": 0.0177
+    },
+    {
+      "delta": "Select = Select",
+      "pause": 0.0115
+    },
+    {
+      "delta": "(\"region\", region",
+      "pause": 0.0149
+    },
+    {
+      "delta": "Options, \"Select region",
+      "pause": 0.0163
+    },
+    {
+      "delta": "\",",
+      "pause": 0.0134
+    },
+    {
+      "delta": " null",
+      "pause": 0.0156
+    },
+    {
+      "delta": ", $region)\n",
+      "pause": 0.0181
+    },
+    {
+      "delta": "regionOptions = [SelectItem",
+      "pause": 0.0444
+    },
+    {
+      "delta": "(\"all\", \"All",
+      "pause": 0.0009
+    },
+    {
+      "delta": "\"), SelectItem(\"coast",
+      "pause": 0.0007
+    },
+    {
+      "delta": "al\", \"Coastal",
+      "pause": 0.0333
+    },
+    {
+      "delta": "\"), SelectItem(\"inland",
+      "pause": 0.001
+    },
+    {
+      "delta": "\", \"Inland\")]\ncount",
+      "pause": 0.0091
+    },
+    {
+      "delta": "Text = TextContent(\"",
+      "pause": 0.0119
+    },
+    {
+      "delta": "Hubs: \" + data",
+      "pause": 0.0144
+    },
+    {
+      "delta": ".count, \"default",
+      "pause": 0.0137
+    },
+    {
+      "delta": "\")\nh",
+      "pause": 0.021
+    },
+    {
+      "delta": "ubsTable = Table([col",
+      "pause": 0.0086
+    },
+    {
+      "delta": "Hub, col",
+      "pause": 0.0167
+    },
+    {
+      "delta": "Shipments, colOn",
+      "pause": 0.0131
+    },
+    {
+      "delta": "Time])\ncolHub",
+      "pause": 0.0158
+    },
+    {
+      "delta": " = Col(\"Hub",
+      "pause": 0.019
+    },
+    {
+      "delta": "\", data.rows.name",
+      "pause": 0.0096
+    },
+    {
+      "delta": ")\ncolShipments = Col",
+      "pause": 0.0163
+    },
+    {
+      "delta": "(\"Shipments\", data.rows",
+      "pause": 0.0136
+    },
+    {
+      "delta": ".orders, \"number\")\ncol",
+      "pause": 0.0164
+    },
+    {
+      "delta": "OnTime = Col",
+      "pause": 0.0141
+    },
+    {
+      "delta": "(\"On-time\", data",
+      "pause": 0.0148
+    },
+    {
+      "delta": ".rows.onTime)\ndata",
+      "pause": 0.0145
+    },
+    {
+      "delta": " = Query(\"load_shipments",
+      "pause": 0.0154
+    },
+    {
+      "delta": "\", {region: $region",
+      "pause": 0.0151
+    },
+    {
+      "delta": "}, {rows: [],",
+      "pause": 0.0152
+    },
+    {
+      "delta": " count: 0, shipped",
+      "pause": 0.0139
+    },
+    {
+      "delta": ": 0})\n$region",
+      "pause": 0.0163
+    },
+    {
+      "delta": " = \"all\"",
+      "pause": 0.0145
+    }
+  ]
+}

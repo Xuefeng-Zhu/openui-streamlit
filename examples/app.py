@@ -2,6 +2,7 @@
 
 import json
 import os
+from asyncio import sleep as async_sleep
 from collections import ChainMap
 from collections.abc import Mapping
 from pathlib import Path
@@ -16,7 +17,8 @@ DEMO_BASE_URL = "https://api.mistral.ai/v1"
 DEMO_MODEL = "zai-glm-5-3-flash"
 
 RECORDINGS = {
-    "Model replay · Shipment hubs": "replays/nebius-shipments.replay.json",
+    "Mistral GLM Flash · Shipment hubs": "replays/mistral-glm-flash-shipments.replay.json",
+    "Nebius · Shipment hubs": "replays/nebius-shipments.replay.json",
     "Sample replay · Fulfillment and handoff": "fulfillment.replay.json",
 }
 
@@ -96,6 +98,14 @@ async def save_handoff(region: str, note: str) -> SavedHandoff:
 TOOLS = {"load_shipments": load_shipments, "save_handoff": save_handoff}
 
 
+async def demo_shipments(region: str) -> Shipments:
+    """Return hub shipment volumes. Region is all, coastal or inland."""
+    await async_sleep(0.35)
+    if st.session_state.pop("fail_next_shipment_query", False):
+        raise RuntimeError("Simulated shipment service outage")
+    return load_shipments(region)
+
+
 def live_llm(settings: Mapping[str, str]) -> LLM:
     base_url = settings.get("OPENUI_BASE_URL") or DEMO_BASE_URL
     model = settings.get("OPENUI_MODEL") or DEMO_MODEL
@@ -116,11 +126,30 @@ def on_action(event):
 
 def main():
     st.set_page_config(page_title="OpenUI Streamlit · Fulfillment", layout="wide")
-    st.title("Fulfillment dashboard")
     mode = st.sidebar.radio("Response source", ["Replay (offline)", "Live LLM"])
+    example = st.sidebar.radio("Example", ["Fulfillment", "Custom component", "Diagnostics"])
+    if example == "Custom component":
+        from custom_component import main as custom_component
+
+        custom_component()
+        return
+    if example == "Diagnostics":
+        st.title("Shipment diagnostics")
+        render(
+            'root = Stack([heading, report])\n'
+            'heading = InlineHeader("Shipment summary", "December 11")\n'
+            'broken = @\n'
+            'report = TextContent("Oakland shipped 512 orders.")',
+            key="demo-diagnostics",
+            debug=True,
+        )
+        return
+
+    st.title("Fulfillment dashboard")
     st.session_state.setdefault("handoffs", [])
+    tools = {**TOOLS, "load_shipments": demo_shipments}
     with st.sidebar.expander("System prompt"):
-        st.code(prompt(tools=TOOLS), language=None)
+        st.code(prompt(tools=tools), language=None)
     if mode == "Live LLM":
         try:
             secrets = dict(st.secrets)
@@ -131,7 +160,12 @@ def main():
         with st.sidebar.expander("Example prompts"):
             for question in LIVE_PROMPTS.values():
                 st.text(question)
-        chat(key="fulfillment", llm=llm, tools=TOOLS)
+        with st.sidebar.expander("Demo controls"):
+            if st.button("Fail next shipment query"):
+                st.session_state.fail_next_shipment_query = True
+            if st.session_state.get("fail_next_shipment_query"):
+                st.caption("The next shipment request will fail once.")
+        chat(key="fulfillment", llm=llm, tools=tools)
         return
 
     selected = st.sidebar.selectbox("Recording", list(RECORDINGS))
@@ -148,11 +182,11 @@ def main():
         runtimes[key] = stream(
             replay(recording),
             key=key,
-            tools=TOOLS,
+            tools=tools,
             on_action=on_action,
         )
     else:
-        render(runtimes[key], key=key, tools=TOOLS, on_action=on_action)
+        render(runtimes[key], key=key, tools=tools, on_action=on_action)
 
     if st.session_state.handoffs:
         with st.expander("Saved handoffs", expanded=True):
