@@ -9,11 +9,13 @@ from .llm import LLM
 if TYPE_CHECKING:
     from ._chat import chat
     from ._render import ComponentContext, StreamError, render, stream
+    from .tools import PythonTools
 
 __all__ = [
     "LLM",
     "ComponentContext",
     "Library",
+    "PythonTools",
     "Runtime",
     "StreamError",
     "chat",
@@ -29,6 +31,10 @@ def __getattr__(name: str):
         from ._chat import chat
 
         return chat
+    if name == "PythonTools":
+        from .tools import PythonTools
+
+        return PythonTools
     if name in {"ComponentContext", "StreamError", "render", "stream"}:
         from . import _render
 

@@ -5,7 +5,7 @@ from __future__ import annotations
 import inspect
 import json
 from collections.abc import Callable, Mapping, Sequence
-from typing import Any, get_args, get_origin
+from typing import Any, get_args, get_origin, get_type_hints
 
 from pandas import DataFrame
 
@@ -37,6 +37,10 @@ def _register(
 ) -> tuple[PythonTool, dict[str, Any]]:
     signature = inspect.signature(function)
     parameters = signature.parameters
+    try:
+        annotations = get_type_hints(function)
+    except (NameError, TypeError):
+        annotations = {}
     positional = (
         inspect.Parameter.POSITIONAL_ONLY,
         inspect.Parameter.POSITIONAL_OR_KEYWORD,
@@ -67,7 +71,11 @@ def _register(
         "description": inspect.getdoc(function) or "",
         "inputSchema": {
             "type": "object",
-            "properties": {param.name: _schema(param.annotation) for param in named if not legacy},
+            "properties": {
+                param.name: _schema(annotations.get(param.name, param.annotation))
+                for param in named
+                if not legacy
+            },
             "required": [
                 param.name
                 for param in named
@@ -75,7 +83,7 @@ def _register(
             ],
         },
     }
-    schema = _schema(signature.return_annotation)
+    schema = _schema(annotations.get("return", signature.return_annotation))
     if schema:
         descriptor["outputSchema"] = schema
     if inspect.iscoroutinefunction(function):
@@ -184,9 +192,11 @@ class PythonTools:
         return (*self._callables.names(), *upstream)
 
     def describe(self) -> list[str | dict[str, Any]]:
-        if isinstance(self._provider, PythonTools):
-            return [*self._descriptions, *self._provider.describe()]
-        upstream = self._provider.names() if self._provider is not None else ()
+        describe = getattr(self._provider, "describe", None)
+        if callable(describe):
+            upstream = describe()
+        else:
+            upstream = self._provider.names() if self._provider is not None else ()
         return [*self._descriptions, *upstream]
 
     async def call(self, name: str, args: dict[str, Any]) -> Any:
