@@ -7,7 +7,7 @@ import inspect
 import json
 from collections import Counter
 from collections.abc import AsyncIterable, Callable, Iterable, Iterator
-from dataclasses import dataclass, field, replace
+from dataclasses import asdict, dataclass, field, replace
 from functools import lru_cache
 from typing import Any
 
@@ -16,12 +16,24 @@ import streamlit as st
 from ._components import COMPONENTS, web_url
 from ._data import DATA_COMPONENTS
 from ._inputs import FORM_COMPONENTS, fields_in
-from .lang import Action, ActionStep, Element, Field, Frame, LibrarySpec, Runtime, StreamingParser
+from .lang import (
+    Action,
+    ActionStep,
+    Element,
+    Field,
+    Frame,
+    LibrarySpec,
+    OpenUIError,
+    ParseDiagnostic,
+    Runtime,
+    StreamingParser,
+)
 from .lang.syntax import Kind
 from .library import Library, library_spec
 from .tools import PythonTools, Tools
 
 ActionHandler = Callable[[dict[str, Any]], Any]
+ErrorHandler = Callable[[OpenUIError | ParseDiagnostic], None]
 Path = tuple[tuple[str, str, int], ...]
 RENDERERS = {**COMPONENTS, **FORM_COMPONENTS, **DATA_COMPONENTS}
 LINK_BUTTON_CALLBACKS = "on_click" in inspect.signature(st.link_button).parameters
@@ -42,6 +54,7 @@ class _View:
     pending: list[Callable] = field(default_factory=list)
     links: list[str] = field(default_factory=list)
     preview: int = 0
+    reported: tuple[OpenUIError | ParseDiagnostic, ...] = ()
 
     def widget_key(self, path: Path, part: str, *, preview: bool = False) -> str:
         namespace = f"{self.namespace}:preview:{self.preview}" if preview else self.namespace
@@ -217,7 +230,7 @@ def _loading(statuses: dict[str, str]) -> list[str]:
     return [name for name, status in statuses.items() if status in ("loading", "refetching")]
 
 
-def _finish(body, context: ComponentContext) -> None:
+def _finish(body, context: ComponentContext, *, on_error: ErrorHandler | None, debug: bool) -> None:
     runtime = context.runtime
     view = context._view
     status = st.empty()
@@ -269,9 +282,45 @@ def _finish(body, context: ComponentContext) -> None:
                 st.caption(f"{name} · Complete")
         for url in view.links:
             st.link_button("Open link", url)
+    _inspect(view, frame, on_error=on_error, debug=debug)
     delay = runtime.query_refresh_in()
     if delay is not None:
         _schedule_refresh(runtime, delay)
+
+
+def _inspect(view: _View, frame: Frame, *, on_error: ErrorHandler | None, debug: bool) -> None:
+    runtime = view.runtime
+    diagnostics = runtime.diagnostics
+    if diagnostics:
+        count = len(diagnostics)
+        label = f"Parser diagnostics · {count} rejected statement{'s' if count != 1 else ''}"
+        with st.expander(label):
+            for diagnostic in diagnostics:
+                st.text(f"{diagnostic.line}:{diagnostic.column}  {diagnostic.reason}")
+    if debug:
+        with st.expander("OpenUI debug"):
+            st.caption("Source")
+            st.code(runtime.source, language=None)
+            summary = frame.summary()
+            st.caption("Tree, state, tool status and errors")
+            st.json(
+                {
+                    "tree": summary["root"],
+                    "state": summary["state"],
+                    "formValues": runtime.form_values(),
+                    "tools": runtime.tool_statuses(),
+                    "errors": [*summary["errors"], *map(asdict, diagnostics)],
+                },
+                expanded=False,
+            )
+    if on_error is not None and frame.program.final:
+        current = (*diagnostics, *frame.errors)
+        for issue in dict.fromkeys(current):
+            if issue not in view.reported:
+                on_error(issue)
+        view.reported = current
+    else:
+        view.reported = ()
 
 
 def _schedule_refresh(runtime: Runtime, delay: float) -> None:
@@ -294,8 +343,10 @@ def render(
     library: Library | LibrarySpec | None = None,
     tools: Tools | None = None,
     on_action: ActionHandler | None = None,
+    on_error: ErrorHandler | None = None,
+    debug: bool = False,
 ) -> Runtime:
-    """Render a program or retain a runtime in the current Streamlit container."""
+    """Render a program or retain a runtime. Report new final-frame issues to on_error."""
     supplied = source_or_runtime if isinstance(source_or_runtime, Runtime) else None
     view = _view(key, library, tools, supplied)
     if isinstance(source_or_runtime, str) and (
@@ -304,7 +355,9 @@ def render(
         view.links.clear()
         view.pending.clear()
         view.runtime.load(source_or_runtime)
-    _finish(st.empty(), ComponentContext(view, library, on_action, ()))
+    _finish(
+        st.empty(), ComponentContext(view, library, on_action, ()), on_error=on_error, debug=debug
+    )
     return view.runtime
 
 
@@ -315,6 +368,8 @@ def stream(
     library: Library | LibrarySpec | None = None,
     tools: Tools | None = None,
     on_action: ActionHandler | None = None,
+    on_error: ErrorHandler | None = None,
+    debug: bool = False,
 ) -> Runtime:
     """Render successive OpenUI text deltas and return the finalized runtime."""
     view = _view(key, library, tools, None)
@@ -344,5 +399,5 @@ def stream(
         for chunk in chunks:
             push(chunk)
     runtime.load(parser.end(), source=parser.source)
-    _finish(body, context)
+    _finish(body, context, on_error=on_error, debug=debug)
     return runtime
