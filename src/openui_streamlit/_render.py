@@ -41,6 +41,14 @@ RENDERERS = {**COMPONENTS, **FORM_COMPONENTS, **DATA_COMPONENTS}
 LINK_BUTTON_CALLBACKS = "on_click" in inspect.signature(st.link_button).parameters
 
 
+class StreamError(RuntimeError):
+    """An interrupted stream, with the runtime of any view still available."""
+
+    def __init__(self, message: str, runtime: Runtime | None):
+        super().__init__(message)
+        self.runtime = runtime
+
+
 def elements(value: Any) -> Iterator[Element]:
     if isinstance(value, Element):
         yield value
@@ -396,33 +404,48 @@ def stream(
     on_error: ErrorHandler | None = None,
     debug: bool = False,
 ) -> Runtime:
-    """Render successive OpenUI text deltas and return the finalized runtime."""
+    """Render deltas and return the final runtime, or raise StreamError on interruption."""
     view = _view(key, library, tools, None)
-    view.links.clear()
-    view.pending.clear()
     runtime = view.runtime
     parser = StreamingParser(runtime.library)
     context = ComponentContext(view, library, on_action, ())
+    preview = replace(view, runtime=runtime.preview())
+    preview_context = replace(context, _view=preview)
     body = st.empty()
     previous: Frame | None = None
 
     def push(chunk: str) -> None:
         nonlocal previous
-        frame = runtime.load(parser.push(chunk))
+        frame = preview.runtime.load(parser.push(chunk), source=parser.source)
         if previous is None or (frame.root, frame.state) != (previous.root, previous.state):
-            _draw(body, context, frame, preview=True)
+            _draw(body, preview_context, frame, preview=True)
             previous = frame
 
-    if isinstance(chunks, AsyncIterable):
-
-        async def consume() -> None:
-            async for chunk in chunks:
-                push(chunk)
-
-        asyncio.run(consume())
-    else:
-        for chunk in chunks:
+    async def consume() -> None:
+        async for chunk in chunks:
             push(chunk)
+
+    try:
+        if isinstance(chunks, AsyncIterable):
+            asyncio.run(consume())
+        else:
+            for chunk in chunks:
+                push(chunk)
+    except (Exception, asyncio.CancelledError) as exc:
+        view.preview = preview.preview
+        if runtime.frame is not None and runtime.program.final:
+            _finish(body, context, on_error=on_error, debug=debug)
+        elif previous is not None and previous.root is not None:
+            view.runtime = preview.runtime
+        elif runtime.frame is not None:
+            _draw(body, context, runtime.frame, preview=True)
+        if on_error is not None:
+            on_error(OpenUIError("stream", "stream-interrupted", str(exc)))
+        fallback = view.runtime if view.runtime.frame is not None else None
+        raise StreamError(str(exc) or type(exc).__name__, fallback) from exc
+    view.preview = preview.preview
+    view.links.clear()
+    view.pending.clear()
     runtime.load(parser.end(), source=parser.source)
     view.requested_source = None
     _finish(body, context, on_error=on_error, debug=debug)

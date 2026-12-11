@@ -47,3 +47,41 @@ st.session_state.view = render(st.session_state.source, key="report", tools=st.s
     assert start.diagnostics[0].line == 3
     assert 'heading = TextContent("Updated report")' in start.source
     assert calls == ["report"]
+
+
+def test_failed_replacement_stream_keeps_the_completed_view_and_query_cache():
+    calls = []
+
+    def report():
+        calls.append("report")
+        return "Live report"
+
+    app = AppTest.from_string("""
+import streamlit as st
+from openui_streamlit import StreamError, render, stream
+
+def failed():
+    yield 'root = TextContent("Unfinished'
+    raise ConnectionError("Connection lost")
+
+if st.button("Replace answer"):
+    try:
+        stream(failed(), key="report", tools=st.session_state.tools)
+    except StreamError as exc:
+        st.session_state.fallback = exc.runtime
+else:
+    st.session_state.view = render(st.session_state.source, key="report", tools=st.session_state.tools)
+""")
+    app.session_state.source = SOURCE
+    app.session_state.tools = report
+    app.run()
+    view = app.session_state.view
+    app.text_input[0].set_value("Draft note").run()
+    app.button[0].click().run()
+    assert not app.exception
+    assert app.session_state.fallback is view
+    assert view.program.final
+    assert [item.value for item in app.markdown] == ["Original report", "Live report", "all"]
+    assert app.text_input[0].value == "Draft note"
+    assert not app.text_input[0].disabled
+    assert calls == ["report"]

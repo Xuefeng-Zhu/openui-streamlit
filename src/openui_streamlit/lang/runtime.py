@@ -195,6 +195,15 @@ class Runtime:
             return self.load(replace(program, diagnostics=diagnostics), source=source)
         return self.load(source)
 
+    def preview(self) -> Runtime:
+        """Create a tool-free runtime for provisional frames with the current user values."""
+        return Runtime(
+            self.library,
+            functions=self._functions,
+            state={name: self._state[name] for name in self._written},
+            form_state=self._forms,
+        )
+
     def start(self, *, schedule_timers: bool = True) -> Frame:
         """Enable tool execution on the running asyncio loop."""
         self._tools.start(schedule_timers=schedule_timers)

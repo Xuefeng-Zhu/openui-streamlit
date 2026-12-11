@@ -21,6 +21,8 @@ PRESETS = MappingProxyType(
         "local": "http://localhost:11434/v1",
     }
 )
+DEFAULT_BASE_URL = PRESETS["nebius"] + "/"
+DEFAULT_MODEL = "Qwen/Qwen3-30B-A3B-Instruct-2507"
 
 
 class Message(TypedDict):
@@ -62,8 +64,8 @@ class LLM:
         if preset is not None and preset not in PRESETS:
             raise ValueError(f"Unknown OpenUI preset {preset!r}. Choose from {', '.join(PRESETS)}.")
         url = base_url or (PRESETS[preset] if preset else os.getenv("OPENUI_BASE_URL"))
-        self.base_url = (url or PRESETS["openai"]).rstrip("/")
-        self.model = model or os.getenv("OPENUI_MODEL")
+        self.base_url = (url or DEFAULT_BASE_URL).rstrip("/")
+        self.model = model or os.getenv("OPENUI_MODEL") or DEFAULT_MODEL
         self._api_key = os.getenv("OPENUI_API_KEY") if api_key is None else api_key
         self._timeout = timeout
         self._max_tokens = max_tokens
@@ -73,8 +75,6 @@ class LLM:
         self, messages: str | Sequence[Message], *, system_prompt: str | None = None
     ) -> AsyncIterator[str]:
         """Yield choice zero's text deltas, including any OpenUI message framing."""
-        if not self.model:
-            raise ValueError("Set OPENUI_MODEL or pass model= to name the completion model.")
         history = [{"role": "user", "content": messages}] if isinstance(messages, str) else messages
         system = prompt() if system_prompt is None else system_prompt
         payload = {
@@ -110,13 +110,16 @@ class LLM:
                         raise CompletionError(f"Completion stream error: {message}")
                     for choice in chunk.get("choices") or ():
                         if choice.get("index", 0) == 0:
-                            if choice.get("finish_reason") is not None:
-                                finished = True
                             if content := (choice.get("delta") or {}).get("content"):
                                 if not isinstance(content, str):
                                     raise TypeError("Expected a string delta")
                                 received_text = True
                                 yield content
+                            reason = choice.get("finish_reason")
+                            if reason == "stop":
+                                finished = True
+                            elif reason is not None:
+                                raise CompletionError(f"The completion stopped early ({reason}).")
                 except (ValueError, TypeError, AttributeError) as exc:
                     raise CompletionError("Invalid JSON event in Chat Completions stream.") from exc
             if not received_text:

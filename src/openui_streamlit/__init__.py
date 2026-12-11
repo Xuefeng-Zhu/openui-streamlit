@@ -4,15 +4,26 @@ from typing import TYPE_CHECKING
 
 from .lang import Runtime
 from .library import Library, library_spec, prompt
+from .llm import LLM
 
 if TYPE_CHECKING:
-    from ._render import ComponentContext, render, stream
+    from ._render import ComponentContext, StreamError, render, stream
 
-__all__ = ["ComponentContext", "Library", "Runtime", "library_spec", "prompt", "render", "stream"]
+__all__ = [
+    "LLM",
+    "ComponentContext",
+    "Library",
+    "Runtime",
+    "StreamError",
+    "library_spec",
+    "prompt",
+    "render",
+    "stream",
+]
 
 
 def __getattr__(name: str):
-    if name in {"ComponentContext", "render", "stream"}:
+    if name in {"ComponentContext", "StreamError", "render", "stream"}:
         from . import _render
 
         return getattr(_render, name)
