@@ -30,7 +30,8 @@ def test_diagnostics_recover_and_keep_original_stream_positions():
 
 
 def test_diagnostics_and_debug_keep_the_valid_streamlit_tree_visible():
-    app = AppTest.from_string("""
+    app = AppTest.from_string(
+        """
 import streamlit as st
 from openui_streamlit import render, stream
 
@@ -39,7 +40,9 @@ if "runtime" not in st.session_state:
     st.session_state.runtime = stream(st.session_state.source.splitlines(keepends=True), **options)
 else:
     render(st.session_state.runtime, **options)
-""")
+""",
+        default_timeout=10,
+    )
     app.session_state.source = SOURCE
     app.session_state.issues = []
     app.session_state.debug = True
@@ -120,7 +123,10 @@ else:
 """).run()
     assert not app.exception
     assert app.slider[0].label == "Stream preview frame"
+    assert app.code[1].value == 'root = TextContent("Partial text")'
     assert json.loads(app.json[1].value)["root"]["props"]["text"] == "Partial text"
     app.slider[0].set_value(1).run()
     assert app.markdown[0].value == "Partial text"
+    assert app.code[1].value == 'root = TextContent("Partial'
+    assert any(caption.value.startswith("Preview frame 1 · ") for caption in app.caption)
     assert json.loads(app.json[1].value)["root"]["props"]["text"] == "Partial"

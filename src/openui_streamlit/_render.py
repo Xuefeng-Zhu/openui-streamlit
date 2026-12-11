@@ -60,6 +60,14 @@ def elements(value: Any) -> Iterator[Element]:
             yield from elements(item)
 
 
+@dataclass(frozen=True)
+class _Preview:
+    number: int
+    source_length: int
+    elapsed: float
+    snapshot: dict[str, Any]
+
+
 @dataclass
 class _View:
     namespace: str
@@ -70,7 +78,8 @@ class _View:
     reported: tuple[OpenUIError | ParseDiagnostic, ...] = ()
     requested_source: str | None = None
     navigation: dict[str, Any] = field(default_factory=dict)
-    trace: deque[tuple[int, int, dict[str, Any]]] = field(default_factory=lambda: deque(maxlen=32))
+    trace: deque[_Preview] = field(default_factory=lambda: deque(maxlen=32))
+    trace_source: str = ""
 
     def widget_key(self, path: Path, part: str, *, preview: bool = False) -> str:
         namespace = f"{self.namespace}:preview:{self.preview}" if preview else self.namespace
@@ -374,7 +383,7 @@ def _inspect(view: _View, frame: Frame, *, on_error: ErrorHandler | None, debug:
             )
             if view.trace:
                 frames = list(view.trace)
-                first, last = frames[0][0], frames[-1][0]
+                first, last = frames[0].number, frames[-1].number
                 selected = (
                     st.slider(
                         "Stream preview frame",
@@ -386,9 +395,10 @@ def _inspect(view: _View, frame: Frame, *, on_error: ErrorHandler | None, debug:
                     if first < last
                     else first
                 )
-                _, characters, snapshot = frames[selected - first]
-                st.caption(f"Preview frame {selected} · {characters} source characters")
-                st.json(snapshot, expanded=False)
+                selected_frame = frames[selected - first]
+                st.caption(f"Preview frame {selected} · {selected_frame.elapsed:.3f} s")
+                st.code(view.trace_source[: selected_frame.source_length], language=None)
+                st.json(selected_frame.snapshot, expanded=False)
     if on_error is not None and frame.program.final:
         current = (*diagnostics, *frame.errors)
         for issue in dict.fromkeys(current):
@@ -458,6 +468,8 @@ def stream(
     body = st.empty()
     previous: Frame | None = None
     view.trace.clear()
+    view.trace_source = ""
+    started = monotonic()
     pending: list[str] = []
     next_preview = 0.0
 
@@ -472,8 +484,11 @@ def stream(
             errors = _draw(body, preview_context, frame, preview=True)
             previous = frame
             if debug:
+                view.trace_source = parser.source
                 snapshot = replace(frame, errors=(*frame.errors, *errors)).summary()
-                view.trace.append((preview.preview, len(parser.source), snapshot))
+                view.trace.append(
+                    _Preview(preview.preview, len(parser.source), monotonic() - started, snapshot)
+                )
 
     def push(chunk: str) -> None:
         if not isinstance(chunk, str):
