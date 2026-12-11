@@ -48,10 +48,7 @@ def _summary(value: Any, deferred: Callable[[Deferred], Any]) -> Any:
         return [_summary(item, deferred) for item in value]
     if isinstance(value, dict):
         return {key: _summary(item, deferred) for key, item in value.items()}
-    if (
-        value is MISSING
-        or (isinstance(value, float) and not math.isfinite(value))
-    ):
+    if value is MISSING or (isinstance(value, float) and not math.isfinite(value)):
         return None
     return value
 
@@ -195,7 +192,7 @@ class Runtime:
         source = merge(self.source, patch, self.library)
         if diagnostics:
             program = parse(source, self.library)
-            return self.load(replace(program, diagnostics=diagnostics))
+            return self.load(replace(program, diagnostics=diagnostics), source=source)
         return self.load(source)
 
     def start(self, *, schedule_timers: bool = True) -> Frame:

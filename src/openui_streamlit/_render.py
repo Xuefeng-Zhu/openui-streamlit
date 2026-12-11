@@ -55,6 +55,7 @@ class _View:
     links: list[str] = field(default_factory=list)
     preview: int = 0
     reported: tuple[OpenUIError | ParseDiagnostic, ...] = ()
+    requested_source: str | None = None
 
     def widget_key(self, path: Path, part: str, *, preview: bool = False) -> str:
         namespace = f"{self.namespace}:preview:{self.preview}" if preview else self.namespace
@@ -346,15 +347,15 @@ def render(
     on_error: ErrorHandler | None = None,
     debug: bool = False,
 ) -> Runtime:
-    """Render a program or retain a runtime. Report new final-frame issues to on_error."""
+    """Render a program and return its patchable runtime. Report new final-frame issues."""
     supplied = source_or_runtime if isinstance(source_or_runtime, Runtime) else None
     view = _view(key, library, tools, supplied)
-    if isinstance(source_or_runtime, str) and (
-        view.runtime.frame is None or view.runtime.source != source_or_runtime
-    ):
-        view.links.clear()
-        view.pending.clear()
-        view.runtime.load(source_or_runtime)
+    if isinstance(source_or_runtime, str) and view.requested_source != source_or_runtime:
+        if view.runtime.frame is None or view.runtime.source != source_or_runtime:
+            view.links.clear()
+            view.pending.clear()
+            view.runtime.load(source_or_runtime)
+        view.requested_source = source_or_runtime
     _finish(
         st.empty(), ComponentContext(view, library, on_action, ()), on_error=on_error, debug=debug
     )
@@ -399,5 +400,6 @@ def stream(
         for chunk in chunks:
             push(chunk)
     runtime.load(parser.end(), source=parser.source)
+    view.requested_source = None
     _finish(body, context, on_error=on_error, debug=debug)
     return runtime
