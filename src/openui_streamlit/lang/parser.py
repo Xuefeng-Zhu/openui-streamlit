@@ -669,12 +669,17 @@ def merge(current: str, patch: str, library: LibrarySpec | None = None) -> str:
     if library is not None:
         unprefixed |= library.functions.keys() | library.actions.keys()
 
-    def statements(text: str) -> Iterable[Statement]:
+    def statements(text: str, *, keep_incomplete_tail: bool) -> Iterable[Statement]:
         result = scan(prepare(text), unprefixed)
-        return [*result.completed, *([result.tail] if result.tail else [])]
+        yield from result.completed
+        if result.tail and (keep_incomplete_tail or not result.incomplete):
+            yield result.tail
 
-    merged = _deduplicate(statements(current))
-    for name, statement in _deduplicate(statements(patch)).items():
+    updates = _deduplicate(statements(patch, keep_incomplete_tail=False))
+    if not updates:
+        return current
+    merged = _deduplicate(statements(current, keep_incomplete_tail=True))
+    for name, statement in updates.items():
         if isinstance(statement.value, Literal) and statement.value.value is None:
             merged.pop(name, None)
         else:

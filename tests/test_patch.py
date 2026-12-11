@@ -27,7 +27,8 @@ st.session_state.view = render(st.session_state.source, key="report", tools=st.s
 """)
     app.session_state.source = SOURCE
     app.session_state.patch = (
-        'Update:\n```openui\n  rejected line\nheading = TextContent("Updated report")\n```'
+        'Update:\n```openui\n  rejected line\nheading = TextContent("Updated report")\n'
+        'form = Form("Cut-off replacement\n```'
     )
     app.session_state.tools = report
     app.run()
@@ -46,6 +47,7 @@ st.session_state.view = render(st.session_state.source, key="report", tools=st.s
     assert start.state["$region"] == "coastal"
     assert start.diagnostics[0].line == 3
     assert 'heading = TextContent("Updated report")' in start.source
+    assert "Cut-off replacement" not in start.source
     assert calls == ["report"]
 
 
