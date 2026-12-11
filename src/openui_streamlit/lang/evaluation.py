@@ -18,7 +18,7 @@ from .model import (
     Element,
     OpenUIError,
 )
-from .parser import path_at, value_matches
+from .parser import each_variable, path_at, value_matches
 from .schema import ACTIONS, BUILTINS, LibrarySpec, Parameter, Schema, Signature, alternatives
 from .syntax import (
     Access,
@@ -228,8 +228,8 @@ class Evaluator:
             if len(expr.args) < 3:
                 return []
             source, variable, template = expr.args[:3]
-            items, var = self.value(source, ctx), self.value(variable, ctx)
-            if not isinstance(items, list) or not isinstance(var, str):
+            items, var = self.value(source, ctx), each_variable(variable)
+            if not isinstance(items, list) or not var:
                 return []
             return [
                 value

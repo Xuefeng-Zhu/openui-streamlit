@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from openui_streamlit import lang
+from openui_streamlit import lang, library_spec
 
 FIXTURES = Path(__file__).parent / "fixtures" / "1.0"
 CASES = sorted(path.parent for path in FIXTURES.glob("*/*/expected.json"))
@@ -111,6 +111,23 @@ def check_interactions(expected, events, state, calls):
     for key, value in expected.get("state", {}).items():
         assert state[key] == value
     assert calls == expected.get("toolCalls", [])
+
+
+@pytest.mark.parametrize("variable", ["item", '"item"'])
+def test_each_iterator_shadows_a_statement_only_in_the_template(variable):
+    runtime = lang.Runtime(library_spec())
+    source = f"""
+root = Stack(@Each(item, {variable}, TextContent("" + item)))
+item = [1, 2]
+"""
+    frame = runtime.load(source)
+    assert [row.props["text"] for row in frame.root.props["children"]] == ["1", "2"]
+    assert frame.program.unresolved == frame.program.orphans == ()
+
+    frame = runtime.load(source.replace("@Each(item,", "@Each([1, 2],"))
+    assert [row.props["text"] for row in frame.root.props["children"]] == ["1", "2"]
+    assert frame.program.unresolved == ()
+    assert frame.program.orphans == ("item",)
 
 
 def test_fixtures_match_upstream():

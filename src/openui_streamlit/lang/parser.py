@@ -35,6 +35,14 @@ def path_at(path: str, name: str | int) -> str:
     return f"{path}/" + str(name).replace("~", "~0").replace("/", "~1")
 
 
+def each_variable(expr: Expr) -> str | None:
+    if isinstance(expr, Ref):
+        return expr.name
+    if isinstance(expr, Literal) and isinstance(expr.value, str):
+        return expr.value
+    return None
+
+
 def references(expr: Expr, locals_: frozenset[str] = frozenset()) -> Iterator[str]:
     """Yield free references, respecting the scope of an inline @Each template."""
     if isinstance(expr, Ref):
@@ -44,12 +52,13 @@ def references(expr: Expr, locals_: frozenset[str] = frozenset()) -> Iterator[st
         yield expr.name
         yield from references(expr.value, locals_)
     elif isinstance(expr, Call):
+        each = expr.function and expr.name == "Each"
         for index, arg in enumerate(expr.args):
+            if each and index == 1:
+                continue
             scope = locals_
-            if expr.function and expr.name == "Each" and index == 2:
-                name = expr.args[1]
-                if isinstance(name, Literal) and isinstance(name.value, str):
-                    scope = locals_ | {name.value}
+            if each and index == 2 and (name := each_variable(expr.args[1])):
+                scope = locals_ | {name}
             if (
                 expr.function
                 and expr.name == "Run"
