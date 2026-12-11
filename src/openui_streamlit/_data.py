@@ -367,9 +367,10 @@ def _radar(context: ComponentContext, props: Props) -> None:
         [(label, math.sin(angle), math.cos(angle)) for label, angle in angles.items()],
         columns=["Label", "X", "Y"],
     )
+    foreground = context.theme.text_color or alt.Undefined
     grid = (
         alt.Chart(axes)
-        .mark_rule(color=context.theme.text_color, opacity=0.35)
+        .mark_rule(color=foreground, opacity=0.35)
         .encode(
             x2="X:Q",
             y2="Y:Q",
@@ -379,7 +380,7 @@ def _radar(context: ComponentContext, props: Props) -> None:
     )
     text = (
         alt.Chart(axes.assign(X=axes.X * 1.12, Y=axes.Y * 1.12))
-        .mark_text(color=context.theme.text_color)
+        .mark_text(color=foreground)
         .encode(text="Label")
     )
     bounds = alt.Scale(domain=[-1.28, 1.28])

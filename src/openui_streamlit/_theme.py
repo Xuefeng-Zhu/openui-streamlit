@@ -17,7 +17,7 @@ class Theme:
 
     base: str
     primary_color: str | None
-    text_color: str
+    text_color: str | None
     background_color: str
     categorical_colors: tuple[str, ...]
     override_chart_style: bool
@@ -43,33 +43,40 @@ def _option(base: str, name: str):
 def resolve_theme(theme: ThemeOverride | None) -> Theme:
     overrides = {"base": theme} if isinstance(theme, str) else theme or {}
     active = getattr(getattr(st.context, "theme", None), "type", None)
-    host_base = active or st.get_option("theme.base") or "light"
-    base = overrides.get("base", host_base)
+    configured_base = st.get_option("theme.base")
+    host_base = next(
+        (mode for mode in (active, configured_base) if mode in ("light", "dark")), None
+    )
+    base = overrides.get("base", host_base or "light")
     if base not in ("light", "dark"):
         raise ValueError("Theme base must be 'light' or 'dark'.")
     dark = base == "dark"
+    override_style = bool({"base", "textColor", "backgroundColor"} & overrides.keys())
 
     def color(name: str, default: str | None = None):
         if name in overrides:
             return overrides[name]
-        if base == host_base:
+        if base == (host_base or "light"):
             return _option(base, name) or default
         return default
 
     primary = color("primaryColor")
-    configured = _option(base, "chartCategoricalColors") if base == host_base else None
+    configured = _option(base, "chartCategoricalColors") if base == (host_base or "light") else None
     # Keep alternate series legible against the selected background.
     palette = (
         ("#60a5fa", "#fbbf24", "#34d399", "#f472b6", "#a78bfa", "#22d3ee", "#fb923c")
         if dark
         else ("#2563eb", "#a64f00", "#067d61", "#b31e69", "#7040a0", "#067789", "#bc3434")
     )
-    categorical = tuple(dict.fromkeys([primary, *(configured or palette)])) if primary else ()
+    categorical = tuple(configured or palette) if override_style or primary else ()
+    if primary:
+        categorical = tuple(dict.fromkeys([primary, *categorical]))
+    text_fallback = ("#fafafa" if dark else "#31333f") if host_base or override_style else None
     return Theme(
         base=base,
         primary_color=primary,
-        text_color=color("textColor", "#fafafa" if dark else "#31333f"),
+        text_color=color("textColor", text_fallback),
         background_color=color("backgroundColor", "#0e1117" if dark else "#ffffff"),
         categorical_colors=categorical,
-        override_chart_style=bool({"base", "textColor", "backgroundColor"} & overrides.keys()),
+        override_chart_style=override_style,
     )

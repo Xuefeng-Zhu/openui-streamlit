@@ -56,3 +56,20 @@ def test_view_theme_override_sets_dark_chart_colors():
         assert chart["config"]["background"] == "#0e1117"
         assert chart["config"]["axis"]["labelColor"] == "#eeeeee"
         assert chart["config"]["range"]["category"][0] == "#90defa"
+
+
+def test_missing_browser_theme_leaves_radar_text_to_the_native_chart_theme(monkeypatch):
+    monkeypatch.setattr(st, "context", SimpleNamespace())
+    get_option = st.get_option
+
+    def option(name):
+        if name == "theme.base":
+            return "https://example.test/streamlit-theme.toml"
+        return get_option(name)
+
+    monkeypatch.setattr(st, "get_option", option)
+    app = AppTest.from_string(APP)
+    app.session_state.theme = None
+    app.run()
+    assert not app.exception
+    assert "color" not in specs(app)[2]["layer"][1]["mark"]
