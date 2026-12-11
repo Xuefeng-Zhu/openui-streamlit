@@ -87,6 +87,12 @@ prompt specifies the two root children to avoid extra actions.
 The successful hub query is the default offline replay.
 [GLM Flash recording](examples/replays/mistral-glm-flash-shipments.replay.json) · [Live probe](scripts/check_live.py)
 
+Chromium also captured the live KPI, chart and table previews, the Reno
+checklist follow-up, and the assistant's handoff confirmation. It verified
+that a forced query error exposed **Retry**, that Retry restored the filtered
+table, and that the live line-chart edit retained the typed note.
+[Footage recorder](docs/video/record.py)
+
 ### Nebius
 
 On 2026-12-11 UTC, the package's `LLM` client streamed three fulfillment prompts
