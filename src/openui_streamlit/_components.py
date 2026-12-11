@@ -224,8 +224,7 @@ def _tab_panes(context: ComponentContext, labels: list[str], identities: list, n
             )
         )
     else:
-        if st.session_state.get(key) != selected:
-            st.session_state[key] = selected
+        st.session_state[key] = selected
         current = st.radio(
             name,
             labels,
@@ -255,8 +254,7 @@ def _accordion_item(context: ComponentContext, node: Element, label: str) -> Non
         ):
             context.draw(node)
     else:
-        if st.session_state.get(key) != expanded:
-            st.session_state[key] = expanded
+        st.session_state[key] = expanded
         if st.toggle(
             label,
             key=key,
