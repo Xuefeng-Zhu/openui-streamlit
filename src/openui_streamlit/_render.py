@@ -5,10 +5,11 @@ from __future__ import annotations
 import asyncio
 import inspect
 import json
-from collections import Counter
+from collections import Counter, deque
 from collections.abc import AsyncIterable, Callable, Iterable, Iterator
 from dataclasses import asdict, dataclass, field, replace
 from functools import lru_cache
+from time import monotonic
 from typing import Any
 
 import streamlit as st
@@ -40,6 +41,7 @@ ErrorHandler = Callable[[OpenUIError | ParseDiagnostic], None]
 Path = tuple[tuple[str, str, int], ...]
 RENDERERS = {**COMPONENTS, **FORM_COMPONENTS, **DATA_COMPONENTS}
 LINK_BUTTON_CALLBACKS = "on_click" in inspect.signature(st.link_button).parameters
+_PREVIEW_INTERVAL = 1 / 30
 
 
 class StreamError(RuntimeError):
@@ -68,6 +70,7 @@ class _View:
     reported: tuple[OpenUIError | ParseDiagnostic, ...] = ()
     requested_source: str | None = None
     navigation: dict[str, Any] = field(default_factory=dict)
+    trace: deque[tuple[int, int, dict[str, Any]]] = field(default_factory=lambda: deque(maxlen=32))
 
     def widget_key(self, path: Path, part: str, *, preview: bool = False) -> str:
         namespace = f"{self.namespace}:preview:{self.preview}" if preview else self.namespace
@@ -369,6 +372,23 @@ def _inspect(view: _View, frame: Frame, *, on_error: ErrorHandler | None, debug:
                 },
                 expanded=False,
             )
+            if view.trace:
+                frames = list(view.trace)
+                first, last = frames[0][0], frames[-1][0]
+                selected = (
+                    st.slider(
+                        "Stream preview frame",
+                        first,
+                        last,
+                        last,
+                        key=view.widget_key((), "debug:frame"),
+                    )
+                    if first < last
+                    else first
+                )
+                _, characters, snapshot = frames[selected - first]
+                st.caption(f"Preview frame {selected} · {characters} source characters")
+                st.json(snapshot, expanded=False)
     if on_error is not None and frame.program.final:
         current = (*diagnostics, *frame.errors)
         for issue in dict.fromkeys(current):
@@ -437,13 +457,30 @@ def stream(
     preview_context = replace(context, _view=preview)
     body = st.empty()
     previous: Frame | None = None
+    view.trace.clear()
+    pending: list[str] = []
+    next_preview = 0.0
+
+    def publish_preview() -> None:
+        nonlocal previous, next_preview
+        next_preview = monotonic() + _PREVIEW_INTERVAL
+        chunk = "".join(pending)
+        pending.clear()
+        program = parser.push(chunk)
+        frame = preview.runtime.load(program, source=parser.source)
+        if previous is None or (frame.root, frame.state) != (previous.root, previous.state):
+            errors = _draw(body, preview_context, frame, preview=True)
+            previous = frame
+            if debug:
+                snapshot = replace(frame, errors=(*frame.errors, *errors)).summary()
+                view.trace.append((preview.preview, len(parser.source), snapshot))
 
     def push(chunk: str) -> None:
-        nonlocal previous
-        frame = preview.runtime.load(parser.push(chunk), source=parser.source)
-        if previous is None or (frame.root, frame.state) != (previous.root, previous.state):
-            _draw(body, preview_context, frame, preview=True)
-            previous = frame
+        if not isinstance(chunk, str):
+            raise TypeError("OpenUI stream chunks must be strings.")
+        pending.append(chunk)
+        if monotonic() >= next_preview:
+            publish_preview()
 
     async def consume() -> None:
         async for chunk in chunks:
@@ -456,8 +493,11 @@ def stream(
             for chunk in chunks:
                 push(chunk)
     except (Exception, asyncio.CancelledError) as exc:
+        has_final_view = runtime.frame is not None and runtime.program.final
+        if pending and not has_final_view:
+            publish_preview()
         view.preview = preview.preview
-        if runtime.frame is not None and runtime.program.final:
+        if has_final_view:
             _finish(body, context, on_error=on_error, debug=debug)
         elif previous is not None and previous.root is not None:
             view.runtime = preview.runtime
@@ -470,7 +510,7 @@ def stream(
     view.preview = preview.preview
     view.links.clear()
     view.pending.clear()
-    runtime.load(parser.end(), source=parser.source)
+    runtime.load(parser.push("".join(pending), final=True), source=parser.source)
     view.requested_source = None
     _finish(body, context, on_error=on_error, debug=debug)
     return runtime

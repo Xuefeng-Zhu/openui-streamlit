@@ -104,3 +104,23 @@ render(
     assert [item.value for item in app.markdown] == ["Before", "Recovered component"]
     assert app.text_input[0].value == "Still interactive"
     assert json.loads(app.json[0].value)["errors"] == []
+
+
+def test_debug_replays_recent_preview_frames_after_a_rerun(monkeypatch):
+    monkeypatch.setattr("openui_streamlit._render._PREVIEW_INTERVAL", 0)
+    app = AppTest.from_string(r"""
+import streamlit as st
+from openui_streamlit import render, stream
+
+options = dict(key="history", debug=True)
+if "runtime" not in st.session_state:
+    st.session_state.runtime = stream(['root = TextContent("Partial', ' text")\n'], **options)
+else:
+    render(st.session_state.runtime, **options)
+""").run()
+    assert not app.exception
+    assert app.slider[0].label == "Stream preview frame"
+    assert json.loads(app.json[1].value)["root"]["props"]["text"] == "Partial text"
+    app.slider[0].set_value(1).run()
+    assert app.markdown[0].value == "Partial text"
+    assert json.loads(app.json[1].value)["root"]["props"]["text"] == "Partial"

@@ -101,6 +101,7 @@ def test_level_two_streamlit_widgets(case, library):
 
 
 def test_progressive_dashboard_finalizes_then_runs_queries(monkeypatch):
+    monkeypatch.setattr("openui_streamlit._render._PREVIEW_INTERVAL", 0)
     seen_buttons = []
     seen_text = []
     button = st.button
@@ -163,6 +164,34 @@ st.session_state.runtime = stream(chunks(), key="dashboard", tools={"tickets": t
 
     assert runtime.frame == asyncio.run(batch_render())
     assert runtime.tool_statuses() == {"data": "success"}
+
+
+def test_stream_coalesces_a_burst_and_flushes_the_last_delta(monkeypatch):
+    from openui_streamlit import _render
+
+    calls = []
+    draw = _render._draw
+
+    def track(*args, **kwargs):
+        calls.append(kwargs.get("preview", False))
+        return draw(*args, **kwargs)
+
+    monkeypatch.setattr(_render, "monotonic", lambda: 1.0)
+    monkeypatch.setattr(_render, "_draw", track)
+    app = _app(r"""
+import streamlit as st
+from openui_streamlit import stream
+
+st.session_state.runtime = stream(
+    ['root = Stack([early, late])\n', 'early = TextContent("First")\n',
+     'late = TextContent("End', ' of stream")'],
+    key="burst",
+)
+""").run()
+    assert not app.exception and not app.error
+    assert calls == [True, False]
+    assert [item.value for item in app.markdown] == ["First", "End of stream"]
+    assert app.session_state.runtime.source.endswith('End of stream")')
 
 
 def test_inline_validation_blocks_primary_submit():
