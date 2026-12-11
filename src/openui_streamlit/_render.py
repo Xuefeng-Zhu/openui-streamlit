@@ -44,6 +44,7 @@ from .tools import PythonTools, Tools
 ActionHandler = Callable[[dict[str, Any]], Any]
 ErrorHandler = Callable[[OpenUIError | ParseDiagnostic], None]
 Path = tuple[tuple[str, str, int], ...]
+_RetainedPreview = tuple[list[Element], DeltaGenerator]
 RENDERERS = {**COMPONENTS, **FORM_COMPONENTS, **DATA_COMPONENTS}
 LINK_BUTTON_CALLBACKS = "on_click" in inspect.signature(st.link_button).parameters
 _PREVIEW_INTERVAL = 1 / 30
@@ -313,6 +314,59 @@ def _draw(
     return errors
 
 
+_PREVIEW_TEXT = {"TextContent", "MarkDownRenderer"}
+_PREVIEW_STATIC = _PREVIEW_TEXT | {"BarChart", "HorizontalBarChart", "LineChart", "AreaChart"}
+
+
+def _preview_leaves(context: ComponentContext, frame: Frame) -> list[Element] | None:
+    root = frame.root
+    if (
+        isinstance(context._library, Library)
+        or root is None
+        or root.type != "Stack"
+        or root.props.keys() != {"children"}
+    ):
+        return None
+    children = root.props["children"]
+    if (
+        isinstance(children, list)
+        and len(children) > 1
+        and all(isinstance(node, Element) and node.type in _PREVIEW_STATIC for node in children)
+        and children[-1].type in _PREVIEW_TEXT
+    ):
+        return children
+    return None
+
+
+def _draw_stream_preview(
+    body: DeltaGenerator,
+    context: ComponentContext,
+    frame: Frame,
+    retained: _RetainedPreview | None,
+) -> tuple[list[OpenUIError], _RetainedPreview | None]:
+    children = _preview_leaves(context, frame)
+    if children is None:
+        return _draw(body, context, frame, preview=True), None
+
+    errors: list[OpenUIError] = []
+    context._view.preview += 1
+    context = replace(context, disabled=True, _errors=errors)
+    prefix = children[:-1]
+    if retained is not None and retained[0] == prefix:
+        tail = retained[1]
+    else:
+        # The default Stack draws directly into the body container. Reserve
+        # its final delta path for the text renderer so later frames can
+        # replace that element without enqueueing its siblings again.
+        with body.container():
+            for node in prefix:
+                context.draw(node)
+            tail = st.empty()
+    with tail:
+        context.draw(children[-1])
+    return errors, None if errors else (prefix, tail)
+
+
 def _loading(statuses: dict[str, str]) -> list[str]:
     return [name for name, status in statuses.items() if status in ("loading", "refetching")]
 
@@ -488,6 +542,7 @@ def stream(
     preview_context = replace(context, _view=preview)
     body = st.empty()
     previous: Frame | None = None
+    retained: _RetainedPreview | None = None
     view.trace.clear()
     view.trace_source = ""
     started = monotonic()
@@ -495,14 +550,14 @@ def stream(
     next_preview = 0.0
 
     def publish_preview() -> None:
-        nonlocal previous, next_preview
+        nonlocal previous, next_preview, retained
         next_preview = monotonic() + _PREVIEW_INTERVAL
         chunk = "".join(pending)
         pending.clear()
         program = parser.push(chunk)
         frame = preview.runtime.load(program, source=parser.source)
         if previous is None or (frame.root, frame.state) != (previous.root, previous.state):
-            errors = _draw(body, preview_context, frame, preview=True)
+            errors, retained = _draw_stream_preview(body, preview_context, frame, retained)
             previous = frame
             if debug:
                 view.trace_source = parser.source

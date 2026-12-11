@@ -166,6 +166,57 @@ st.session_state.runtime = stream(chunks(), key="dashboard", tools={"tickets": t
     assert runtime.tool_statuses() == {"data": "success"}
 
 
+def test_stream_retains_a_chart_while_the_trailing_caption_changes(monkeypatch):
+    draws = []
+    chart, markdown = st.altair_chart, st.markdown
+
+    def observe_chart(*args, **kwargs):
+        draws.append("chart")
+        return chart(*args, **kwargs)
+
+    def observe_markdown(text, **kwargs):
+        draws.append(text)
+        return markdown(text, **kwargs)
+
+    monkeypatch.setattr("openui_streamlit._render._PREVIEW_INTERVAL", 0)
+    monkeypatch.setattr(st, "altair_chart", observe_chart)
+    monkeypatch.setattr(st, "markdown", observe_markdown)
+    app = _app(r"""
+import streamlit as st
+from openui_streamlit import stream
+
+async def chunks():
+    yield (
+        'root = Stack([chart, label, caption])\n'
+        'chart = BarChart(["Mon", "Tue"], [Series("Tickets", [2, 5])])\n'
+        'label = TextContent("Weekly report")\n'
+        'caption = TextContent("Shipment'
+    )
+    yield ' totals'
+    yield ' for the week")\n'
+
+st.session_state.runtime = stream(chunks(), key="caption")
+""").run()
+    assert not app.exception and not app.error
+    assert draws == [
+        "chart",
+        "Weekly report",
+        "Shipment",
+        "Shipment totals",
+        "Shipment totals for the week",
+        "chart",
+        "Weekly report",
+        "Shipment totals for the week",
+    ]
+    assert [item.value for item in app.markdown] == [
+        "Weekly report",
+        "Shipment totals for the week",
+    ]
+    assert len(app.get("vega_lite_chart") or app.get("arrow_vega_lite_chart")) == 1
+    runtime = app.session_state.runtime
+    assert runtime.frame == Runtime(runtime.library).load(runtime.source)
+
+
 def test_stream_coalesces_a_burst_and_flushes_the_last_delta(monkeypatch):
     from openui_streamlit import _render
 
