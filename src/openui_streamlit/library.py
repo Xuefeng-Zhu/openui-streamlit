@@ -12,12 +12,15 @@ from typing import TYPE_CHECKING, Any, TypeVar
 
 from .lang import LibrarySpec
 from .lang.evaluation import Function
+from .lang.model import Element
 from .lang.schema import Schema, Signature, ref_name, validate_name
 
 if TYPE_CHECKING:
     from ._render import ComponentContext
+    from .tools import Tools
 
 ComponentFactory = Callable[["ComponentContext", Mapping[str, Any]], None]
+ComponentRenderer = Callable[["ComponentContext", Mapping[str, Any], tuple[Element, ...]], None]
 _Factory = TypeVar("_Factory", bound=ComponentFactory)
 _Function = TypeVar("_Function", bound=Function)
 
@@ -101,6 +104,41 @@ class Library:
             return factory
 
         return register
+
+    def register(
+        self,
+        name: str,
+        props: Schema | None = None,
+        *,
+        schema: Schema | None = None,
+        render: ComponentRenderer,
+        signature: str = "",
+        description: str = "",
+        group: str = "Other",
+    ) -> None:
+        """Register an ordered prop mapping or object schema and a native render function.
+
+        A prop mapping declares every argument required unless it has a default.
+        Use an object schema with a required list to declare optional arguments.
+        The renderer receives evaluated props and their immediate component children.
+        """
+        if props is not None and schema is not None:
+            raise TypeError("Pass either props or schema to Library.register().")
+        if schema is None:
+            props = props if props is not None else {}
+            schema = (
+                props
+                if props.get("type") == "object"
+                else {"type": "object", "properties": props, "required": list(props)}
+            )
+
+        @self.component(
+            name, params=schema, signature=signature, description=description, group=group
+        )
+        def factory(ctx: ComponentContext, values: Mapping[str, Any]) -> None:
+            from ._render import elements
+
+            render(ctx, values, tuple(elements(list(values.values()))))
 
     def function(
         self,
@@ -259,7 +297,7 @@ def _tool_signatures(tools: Sequence[str | Mapping[str, Any]]) -> str:
 def prompt(
     *,
     library: Library | LibrarySpec | None = None,
-    tools: Sequence[str | Mapping[str, Any]] = (),
+    tools: Tools | Sequence[str | Mapping[str, Any]] = (),
     tool_calls: bool | None = None,
     bindings: bool = True,
     builtin_functions: bool = True,
@@ -271,10 +309,18 @@ def prompt(
 ) -> str:
     """Build an OpenUI system prompt from the active library.
 
-    Tools may be names or descriptors containing name, description, inputSchema
-    and outputSchema. Query and Mutation instructions are enabled when tools
-    are supplied, unless tool_calls is set explicitly.
+    Tools may be Python callables, a provider, or names and schema descriptors.
+    Query and Mutation instructions are enabled when tools are supplied, unless
+    tool_calls is set explicitly.
     """
+    if isinstance(tools, str):
+        tools = (tools,)
+    elif not isinstance(tools, Sequence) or not all(
+        isinstance(tool, (str, Mapping)) for tool in tools
+    ):
+        from .tools import PythonTools
+
+        tools = PythonTools(tools).describe()
     spec = library.spec if isinstance(library, Library) else library or library_spec()
     root = spec.root or "Component"
     options = spec.prompt_options

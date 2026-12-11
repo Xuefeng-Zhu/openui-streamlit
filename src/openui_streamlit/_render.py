@@ -12,6 +12,7 @@ from functools import lru_cache
 from typing import Any
 
 import streamlit as st
+from streamlit.delta_generator import DeltaGenerator
 
 from ._components import COMPONENTS, web_url
 from ._data import DATA_COMPONENTS
@@ -19,6 +20,7 @@ from ._inputs import FORM_COMPONENTS, fields_in
 from .lang import (
     Action,
     ActionStep,
+    Binding,
     Element,
     Field,
     Frame,
@@ -76,6 +78,7 @@ class ComponentContext:
     label: str = ""
     help: str = ""
     node: Element | None = None
+    container: DeltaGenerator | None = None
 
     @property
     def runtime(self) -> Runtime:
@@ -86,6 +89,31 @@ class ComponentContext:
 
     def widget_key(self, part: str = "widget") -> str:
         return self._view.widget_key(self._path, part, preview=self.disabled)
+
+    def get_state(self, name: str) -> Any:
+        """Read a $state key."""
+        return self.runtime.read(Binding(name))
+
+    def set_state(self, name: str, value: Any) -> None:
+        """Set a $state key from a widget callback."""
+        if not self.disabled:
+            self.runtime.set_state(name, value)
+
+    def dispatch(self, action: Action | dict[str, Any]) -> None:
+        """Queue an action from a widget callback, using the containing form scope."""
+        if not self.disabled:
+            self._view.pending.append(lambda: self._dispatch(action))
+
+    async def _dispatch(
+        self, action: Any, *, validate: bool = True, show_link: bool = True
+    ) -> None:
+        await self.runtime.dispatch(
+            action,
+            form=self.form,
+            fields=self.fields,
+            validate=validate,
+            on_event=lambda event: self._event(event, show_link=show_link),
+        )
 
     def child_contexts(
         self, value: Any, *, slot: str, occurrences: Counter[str] | None = None
@@ -109,7 +137,9 @@ class ComponentContext:
         renderer = RENDERERS.get(node.type)
         context = replace(self, node=node)
         if custom is not None:
-            custom(context, node.props)
+            container = st.container()
+            with container:
+                custom(replace(context, container=container), node.props)
         elif renderer is not None:
             renderer(context, node.props)
         else:
@@ -147,13 +177,7 @@ class ComponentContext:
         async def dispatch() -> None:
             if before is not None:
                 before()
-            await self.runtime.dispatch(
-                action,
-                form=self.form,
-                fields=self.fields,
-                validate=validates,
-                on_event=lambda event: self._event(event, show_link=not is_link),
-            )
+            await self._dispatch(action, validate=validates, show_link=not is_link)
 
         if is_link and url is not None:
             options = {}
