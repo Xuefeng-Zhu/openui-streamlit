@@ -169,7 +169,7 @@ class ToolManager:
     def query_status(self, name: str) -> dict[str, Any]:
         query = self._queries[name]
         return {
-            "__openui_loading": query.task is not None and query.result is MISSING,
+            "__openui_loading": query.result is MISSING and self._query_pending(name),
             "__openui_refetching": query.task is not None and query.result is not MISSING,
             "__openui_errors": [query.error.as_dict()] if query.error else [],
         }
@@ -188,9 +188,28 @@ class ToolManager:
                 result[name] = "loading" if query.result is MISSING else "refetching"
             elif query.error is not None:
                 result[name] = "error"
+            elif query.result is MISSING and self._query_pending(name):
+                result[name] = "loading"
             else:
                 result[name] = "idle" if query.result is MISSING else "success"
         return result
+
+    def _query_pending(self, name: str) -> bool:
+        pending = [name]
+        seen: set[str] = set()
+        while pending:
+            current = pending.pop()
+            if current in seen:
+                continue
+            seen.add(current)
+            if self._queries[current].task is not None:
+                return True
+            pending.extend(
+                dep
+                for dep in self.program.query_dependencies.get(current, ())
+                if self._queries[dep].result is MISSING
+            )
+        return False
 
     def retry_query(self, name: str) -> None:
         query = self._queries.get(name)
