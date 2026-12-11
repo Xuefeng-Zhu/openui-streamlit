@@ -178,10 +178,10 @@ send = Button("Send", @ToAssistant("Send note"))
 ''', key="contact", on_action=st.session_state.events.append)
 """).run()
     assert not app.exception
-    assert app.error[0].value == "This field is required"
+    assert app.error[0].value == "Email address: This field is required"
     assert app.button[0].disabled
     app.text_input[0].set_value("invalid").run()
-    assert app.error[0].value == "Please enter a valid email"
+    assert app.error[0].value == "Email address: Please enter a valid email"
     assert app.button[0].disabled
     assert app.session_state.events == []
     app.text_input[0].set_value("support@example.com").run()

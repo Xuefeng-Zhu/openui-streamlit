@@ -151,8 +151,10 @@ def _input(context: ComponentContext, props: Props) -> None:
     field = _field(kind, props)
     runtime = context.runtime
     value = runtime.read_field(field, form=context.form)
-    label = context.label or string(props.get("label")) or field.name or kind
-    help_text = context.help or None
+    label = (
+        context.label.strip() or string(props.get("label")).strip() or field.name.strip() or kind
+    )
+    help_text = context.help.strip() or None
 
     def changed(new: Any) -> None:
         runtime.write_field(field, new, form=context.form)
@@ -202,7 +204,7 @@ def _input(context: ComponentContext, props: Props) -> None:
         _selection(context, props, kind, label, value, changed, help_text)
 
     if not context.disabled and (error := validate_field(value, field.rules)):
-        st.error(error)
+        st.error(f"{label}: {error}", icon="⚠️")
 
 
 def _checks(context, props, kind, label, value, changed, help_text):
@@ -217,7 +219,7 @@ def _checks(context, props, kind, label, value, changed, help_text):
         _widget(
             context,
             fn,
-            item.get("label") or name,
+            string(item.get("label")).strip() or name.strip() or label,
             values[name],
             lambda checked, name=name: changed({**values, name: checked}),
             part=f"check:{name}",
@@ -226,7 +228,10 @@ def _checks(context, props, kind, label, value, changed, help_text):
 
 
 def _selection(context, props, kind, label, value, changed, help_text):
-    options = {item["value"]: item.get("label", item.get("title")) for item in _options(props)}
+    options = {
+        item["value"]: item.get("label") or item.get("title") or item["value"]
+        for item in _options(props)
+    }
     kwargs = {"options": list(options), "format_func": options.__getitem__, "help": help_text}
     if kind in {"Chips", "OptionCards"} and props.get("type") == "multiple":
         selected = value if isinstance(value, list) else ([] if value is None else [value])

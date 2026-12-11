@@ -153,7 +153,7 @@ class ComponentContext:
         elif renderer is not None:
             renderer(context, node.props)
         else:
-            st.warning(f"Unsupported OpenUI component: {node.type}")
+            st.warning(f"Unsupported OpenUI component: {node.type}", icon="⚠️")
 
     def button(
         self,
@@ -278,7 +278,7 @@ def _finish(body, context: ComponentContext, *, on_error: ErrorHandler | None, d
             nonlocal previewed
             loading = _loading(runtime.tool_statuses())
             if loading:
-                status.info("Loading " + ", ".join(loading) + "…")
+                status.info("Loading " + ", ".join(loading) + "…", icon="⏳")
                 if not previewed:
                     _draw(body, context, frame, preview=True)
                     previewed = True
@@ -301,9 +301,9 @@ def _finish(body, context: ComponentContext, *, on_error: ErrorHandler | None, d
     with status.container():
         for error in frame.errors:
             if error.severity == "warning":
-                st.warning(error.message)
+                st.warning(error.message, icon="⚠️")
             else:
-                st.error(error.message)
+                st.error(error.message, icon="❌")
             name = error.statement_id
             if error.source == "query" and name and error.code != "query-cycle":
                 st.button(
@@ -314,7 +314,7 @@ def _finish(body, context: ComponentContext, *, on_error: ErrorHandler | None, d
                 )
         for name, phase in runtime.tool_statuses().items():
             if phase == "success":
-                st.caption(f"{name} · Complete")
+                st.caption(f"✓ {name} · Complete")
         for url in view.links:
             st.link_button("Open link", url)
     _inspect(view, frame, on_error=on_error, debug=debug)

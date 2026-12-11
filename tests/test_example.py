@@ -20,7 +20,7 @@ def test_example_replay_handles_filter_submission_and_opens_live_chat():
     assert not save.disabled
     save.click().run()
     assert not app.exception
-    assert [error.value for error in app.error] == ["This field is required"]
+    assert [error.value for error in app.error] == ["Handoff note: This field is required"]
     assert app.session_state.handoffs == [
         {"region": "coastal", "note": "Check the Portland backlog."}
     ]

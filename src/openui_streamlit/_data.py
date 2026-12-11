@@ -56,7 +56,7 @@ def _table(context: ComponentContext, props: Props) -> None:
     for index, (column, child) in enumerate(columns):
         key = str(index)
         options = column.props
-        label = options.get("label", "")
+        label = string(options.get("label")).strip() or f"Column {index + 1}"
         values = options.get("data")
         if not isinstance(values, list):
             values = [] if values is None else [values]

@@ -21,6 +21,7 @@ if TYPE_CHECKING:
 Props = Mapping[str, Any]
 Renderer = Callable[["ComponentContext", Props], None]
 COMPONENTS: dict[str, Renderer] = {}
+IMAGE_ALT_TEXT = "alt" in inspect.signature(st.image).parameters
 
 
 def web_url(value: Any) -> str | None:
@@ -115,17 +116,21 @@ def callout(context: ComponentContext, props: Props) -> None:
     title, description = props.get("title"), props.get("description")
     message = "\n\n".join(text for text in (f"**{title}**" if title else "", description) if text)
     if message:
-        {
-            "error": st.error,
-            "danger": st.error,
-            "warning": st.warning,
-            "success": st.success,
-        }.get(props.get("variant"), st.info)(message)
+        display, icon = {
+            "error": (st.error, "❌"),
+            "danger": (st.error, "❌"),
+            "warning": (st.warning, "⚠️"),
+            "success": (st.success, "✅"),
+        }.get(props.get("variant"), (st.info, "ℹ️"))
+        display(message, icon=icon)
 
 
 def _image(src: Any, alt: Any = None) -> None:
     if url := web_url(src):
-        st.image(url, caption=alt or None)
+        if IMAGE_ALT_TEXT:
+            st.image(url, alt=alt if alt is not None else "Image")
+        else:
+            st.image(url, caption=alt or "Image")
     elif alt:
         st.caption(alt)
 
@@ -202,7 +207,7 @@ def text(context: ComponentContext, props: Props) -> None:
     value = string(props.get("title", props.get("value", props.get("text"))))
     subtitle = props.get("subtitle", props.get("subtext"))
     if kind in {"ImageText", "ImageTextLarge"}:
-        _image(props.get("src"), props.get("alt"))
+        _image(props.get("src"), props.get("alt") or value)
     if kind == "IconText":
         context.children(props.get("icon"), slot="icon")
     if value:
@@ -250,11 +255,15 @@ def icon(context: ComponentContext, props: Props) -> None:
 
 def _tag(value: Any, variant: Any = None) -> None:
     text = _plain_markdown(string(value))
-    color = {"info": "blue", "success": "green", "warning": "orange", "danger": "red"}.get(
-        variant,
-        "gray",
-    )
     if text:
+        color, icon = {
+            "info": ("blue", "ℹ️"),
+            "success": ("green", "✅"),
+            "warning": ("orange", "⚠️"),
+            "danger": ("red", "❌"),
+        }.get(variant, ("gray", ""))
+        if icon:
+            text = f"{icon} {text}"
         st.markdown(f":{color}-badge[{text}]")
 
 
