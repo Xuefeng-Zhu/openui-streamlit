@@ -23,7 +23,8 @@ LIVE_PROMPTS = {
     'without calling a tool. The email field can use Input("email", "name@example.com", "email", '
     "{email: true}).",
     "query": "Use the load_shipments tool to build a query-backed list of hubs. Let me choose all, "
-    "coastal or inland, and show the hub name, shipment count and on-time rate from the query rows.",
+    "coastal or inland, and show the result as a table with Hub, Shipments, and On-time columns "
+    "using the query rows.",
 }
 
 

@@ -505,7 +505,7 @@
       ],
       "notes": [
         "- Color-mapped Tag: Tag(value, null, \"sm\", value == \"high\" ? \"danger\" : value == \"medium\" ? \"warning\" : \"neutral\")",
-        "- EntityList is a compact two-column list of { left, right } rows (e.g. name / value). size='default' also supports a header and footer row; size='small' does not.",
+        "- EntityList is a compact two-column list of { left, right } rows (e.g. name / value). Both fields are strings, even when rightVariant='number'. Convert numbers with an empty string, for example `right: \"\" + row.count`. size='default' also supports a header and footer row; size='small' does not.",
         "- ListBlock is a numbered or image list of ListItem references. An action on ListItem is optional."
       ]
     },

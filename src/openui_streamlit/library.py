@@ -365,6 +365,8 @@ def prompt(
             "## Built-in Functions\n\n"
             + functions
             + '\n\nInline the @Each template. Example: `@Each(rows, "item", TextContent(item.title))`.'
+            " The loop variable is available only inside the third argument. Define any objects "
+            "or components that read it inside that argument."
         )
     if spec.functions:
         sections.append(

@@ -46,3 +46,10 @@ def test_register_accepts_object_schema_and_prompt_accepts_python_tools():
     assert "find_customer(name: string) → string" in instructions
     assert "Look up the customer by name." in instructions
     assert "## Query and Mutation" in instructions
+
+
+def test_prompt_explains_each_scope_and_entity_list_number_labels():
+    instructions = prompt()
+    assert "The loop variable is available only inside the third argument" in instructions
+    assert "Both fields are strings, even when rightVariant='number'" in instructions
+    assert 'right: "" + row.count' in instructions

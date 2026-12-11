@@ -24,7 +24,9 @@ from openui_streamlit import render
 
 example = runpy.run_path(st.session_state.example)
 st.session_state.handoffs = []
-render(st.session_state.runtime, key="live-probe", tools=example["TOOLS"])
+st.session_state.setdefault("events", [])
+render(st.session_state.runtime, key="live-probe", tools=example["TOOLS"],
+       on_action=st.session_state.events.append)
 """
 
 
@@ -38,7 +40,68 @@ def components(value: Any) -> set[str]:
     return set()
 
 
-async def check(client: LLM, question: str, tools, dry: bool) -> tuple[dict, dict]:
+def check_widgets(name: str, app: AppTest, hubs: list[dict]) -> dict[str, bool]:
+    expected = [(hub["name"], hub["orders"], hub["onTime"]) for hub in hubs]
+
+    def rows() -> list[tuple]:
+        if not app.dataframe:
+            return []
+        return list(app.dataframe[0].value.itertuples(index=False, name=None))
+
+    if name == "dashboard":
+        return {
+            "chart": bool(app.get("arrow_vega_lite_chart") or app.get("vega_lite_chart")),
+            "table_values": rows() == [row[:2] for row in expected],
+        }
+    if name == "query":
+        initial_rows = rows() == expected
+        if not app.selectbox:
+            return {"all_hubs": initial_rows, "coastal_filter": False}
+        app.selectbox[0].set_value("coastal").run()
+        coastal_names = {hub["name"] for hub in hubs if hub["region"] == "coastal"}
+        return {
+            "all_hubs": initial_rows,
+            "coastal_filter": not app.exception
+            and not app.error
+            and rows() == [row for row in expected if row[0] in coastal_names],
+        }
+
+    fields = [*app.text_input, *app.text_area]
+    note = next((field for field in fields if "note" in field.label.lower()), None)
+    email = next((field for field in fields if "email" in field.label.lower()), None)
+    if note is None or email is None or len(app.button) != 1:
+        return {"expected_form_controls": False}
+
+    def blocked(message: str) -> bool:
+        return app.button[0].disabled and any(message in error.value for error in app.error)
+
+    required_note = blocked("This field is required")
+    note.set_value("short").run()
+    minimum_length = blocked("Must be at least 10")
+    message = "Check Portland shipments."
+    note.set_value(message)
+    email.set_value("bad-email").run()
+    email_validation = blocked("Please enter a valid email")
+    email.set_value("").run()
+    if not app.button[0].disabled:
+        app.button[0].click().run()
+    events = app.session_state.events
+    sent_note = False
+    if len(events) == 1 and events[0]["type"] == "continue_conversation":
+        event = events[0]
+        fields = event["formState"].get(event.get("formName"), {})
+        sent_note = any(field["value"] == message for field in fields.values())
+    return {
+        "required_note": required_note,
+        "minimum_length": minimum_length,
+        "email_validation": email_validation,
+        "sent_note_with_optional_email_blank": sent_note and not app.exception and not app.error,
+    }
+
+
+async def check(client: LLM, name: str, example: dict, dry: bool) -> tuple[dict, dict]:
+    question = example["LIVE_PROMPTS"][name]
+    tools = example["TOOLS"]
     parser = StreamingParser(library_spec())
     runtime = Runtime(parser.library, tools=PythonTools(tools))
     frames = []
@@ -85,6 +148,8 @@ async def check(client: LLM, question: str, tools, dry: bool) -> tuple[dict, dic
             "selects": len(app.selectbox),
         }
         report["visible_errors"] = [error.value for error in app.error]
+        if report["streamlit_rendered"]:
+            report["widget_checks"] = check_widgets(name, app, example["HUBS"])
     return replay, report
 
 
@@ -97,15 +162,21 @@ async def main() -> None:
     example = runpy.run_path(str(EXAMPLE))
     client = LLM(timeout=60)
     failed = False
-    for name, question in example["LIVE_PROMPTS"].items():
+    for name in example["LIVE_PROMPTS"]:
         if options.only and name != options.only:
             continue
         try:
-            replay, report = await check(client, question, example["TOOLS"], options.headless_only)
+            replay, report = await check(client, name, example, options.headless_only)
         except Exception as error:
             report = {"request_error": f"{type(error).__name__}: {error}"}
             failed = True
         else:
+            failed |= (
+                not report["root_evaluated"]
+                or bool(report["parse_errors"] or report["runtime_errors"])
+                or not report.get("streamlit_rendered", True)
+                or not all(report.get("widget_checks", {}).values())
+            )
             if options.record_dir:
                 options.record_dir.mkdir(parents=True, exist_ok=True)
                 target = options.record_dir / f"{name}.replay.json"
