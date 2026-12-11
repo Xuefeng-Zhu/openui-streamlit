@@ -249,7 +249,7 @@ class Evaluator:
                 )
             )
         if name in ACTIONS:
-            return None if self.defaults else self._action(expr, ctx)
+            return None if self.defaults else self._action(expr, ctx) or Action(())
         if name in BUILTINS:
             return builtin(name, [_null(self.value(arg, ctx)) for arg in expr.args])
         if self.defaults:
@@ -257,7 +257,7 @@ class Evaluator:
         if signature := self.library.actions.get(name):
             params = self._call_params(expr, signature, ctx, action=True)
             if params is None:
-                return None
+                return Action(())
             return Action(
                 (ActionStep(name, tuple(params.get(p.name) for p in signature.params), params),)
             )

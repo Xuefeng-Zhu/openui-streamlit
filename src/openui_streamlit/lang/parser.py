@@ -434,7 +434,7 @@ class _Compiler:
                     value, signature, args, action=name in self.library.actions
                 )
                 if failed:
-                    return Literal(None)
+                    return Call("Action", ()) if name in self.library.actions else Literal(None)
                 by_name = dict(values)
                 return replace(
                     value,

@@ -283,6 +283,25 @@ send = Button("Send", @ToAssistant("Save preferences"))
     }
 
 
+def test_invalid_explicit_action_does_not_trigger_the_default_button_action():
+    app = _app("""
+import streamlit as st
+from openui_streamlit import render
+
+st.session_state.setdefault("events", [])
+render('root = Stack([Button("Invalid", @Set(1, 2)), Button("Continue")])',
+       key="actions", on_action=st.session_state.events.append)
+""").run()
+    assert not app.exception
+    app.button[0].click().run()
+    assert not app.exception
+    assert app.session_state.events == []
+    app.button[1].click().run()
+    (event,) = app.session_state.events
+    assert event["type"] == "continue_conversation"
+    assert event["humanFriendlyMessage"] == "Continue"
+
+
 def test_bound_widgets_follow_set_and_reset_with_stable_keys():
     app = _app("""
 import streamlit as st
