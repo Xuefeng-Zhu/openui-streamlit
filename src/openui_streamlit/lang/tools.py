@@ -126,7 +126,8 @@ class ToolManager:
         self._schedule_timers = schedule_timers
         now = monotonic()
         due = tuple(
-            name for name, query in self._queries.items()
+            name
+            for name, query in self._queries.items()
             if query.refresh_at is not None and query.refresh_at <= now
         )
         for name in due:
@@ -136,7 +137,9 @@ class ToolManager:
             self.refresh()
 
     def refresh_in(self) -> float | None:
-        deadlines = [query.refresh_at for query in self._queries.values() if query.refresh_at is not None]
+        deadlines = [
+            query.refresh_at for query in self._queries.values() if query.refresh_at is not None
+        ]
         return max(0.0, min(deadlines) - monotonic()) if deadlines else None
 
     async def wait_idle(self) -> None:
