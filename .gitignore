@@ -9,3 +9,7 @@ run*.out
 *.webm
 .env
 .streamlit/secrets.toml
+NOTES.md
+PLAN.md
+GAP_REVIEW.md
+PROMPT*.md

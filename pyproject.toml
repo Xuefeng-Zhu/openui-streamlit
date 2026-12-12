@@ -28,7 +28,7 @@ testpaths = ["tests"]
 packages = ["src/openui_streamlit"]
 
 [tool.hatch.build.targets.sdist]
-include = ["/src", "/tests", "/examples", "/LICENSE", "/README.md", "/NOTES.md", "/pyproject.toml"]
+include = ["/src", "/tests", "/examples", "/LICENSE", "/README.md", "/pyproject.toml"]
 
 [tool.ruff]
 target-version = "py310"

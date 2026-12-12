@@ -164,4 +164,4 @@ descriptors with `name`, `description`, `inputSchema`, and `outputSchema` for
 prompt generation. The caller owns the MCP connection, authentication, and
 session lifetime.
 
-See [NOTES.md](NOTES.md) for component mappings and verification results.
+See [CONFORMANCE.md](CONFORMANCE.md) for verification results.
