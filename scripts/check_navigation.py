@@ -123,6 +123,22 @@ def main() -> None:
             page.keyboard.press("Escape")
         expect(dialog).to_be_hidden()
         expect(page.get_by_text("Dialog state closed", exact=True)).to_be_visible()
+        buttons = page.get_by_role("button", name="Delete", exact=True)
+        expect(buttons).to_have_count(5)
+        styles = buttons.evaluate_all("""nodes => nodes.map(node => ({
+            height: node.getBoundingClientRect().height,
+            background: getComputedStyle(node).backgroundColor
+        }))""")
+        xs, small, medium, large, danger = styles
+        assert xs["height"] < small["height"] < medium["height"] < large["height"], styles
+        assert large["height"] == danger["height"], styles
+        assert all(item["background"] == large["background"] for item in styles[:4]), styles
+        assert danger["background"] != large["background"], styles
+        buttons.last.focus()
+        expect(buttons.last).to_be_focused()
+        buttons.last.press("Enter")
+        expect(page.get_by_text("Delete events: 1", exact=True)).to_be_visible()
+
         page.get_by_role("button", name="Start timed query").press("Enter")
         refreshed = page.get_by_text(re.compile(r"^Refresh count: (?:[3-9]|[1-9]\d+)$"))
         expect(refreshed).to_be_visible(timeout=20_000)

@@ -63,6 +63,21 @@ async def summary(count):
     return {"text": f"Refresh count: {count}"}
 
 
+render(
+    """
+root = Stack([xs, sm, md, lg, danger])
+xs = Button("Delete", null, "secondary", "normal", "extra-small")
+sm = Button("Delete", null, "secondary", "normal", "small")
+md = Button("Delete", null, "secondary", "normal", "medium")
+lg = Button("Delete", null, "secondary", "normal", "large")
+danger = Button("Delete", @ToAssistant("Delete item"), "secondary", "destructive", "large")
+""",
+    key="button-styles",
+    on_action=events.append,
+)
+deletes = sum(event.get("humanFriendlyMessage") == "Delete item" for event in events)
+st.caption(f"Delete events: {deletes}")
+
 st.button("Start timed query", on_click=start_timed_query)
 if "refresh_count" in st.session_state:
     render(

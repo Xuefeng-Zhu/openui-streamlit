@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import hashlib
 import inspect
 from collections import Counter
 from collections.abc import Callable, Mapping
+from contextlib import nullcontext
 from dataclasses import replace
 from html import escape
 from typing import TYPE_CHECKING, Any
@@ -154,14 +156,50 @@ def markdown(context: ComponentContext, props: Props) -> None:
             st.markdown(text)
 
 
+BUTTON_SIZES = {
+    "extra-small": (26, 8, 12),
+    "small": (32, 12, 14),
+    "medium": (40, 16, 16),
+    "large": (48, 20, 18),
+}
+
+
+def _button_container(context: ComponentContext, props: Props):
+    size = BUTTON_SIZES.get(props.get("size"))
+    destructive = props.get("type") == "destructive"
+    if not size and not destructive:
+        return nullcontext()
+
+    # Keep host keys and program text out of CSS, including during streaming previews.
+    digest = hashlib.sha256(context.widget_key("button").encode()).hexdigest()
+    key = f"openui-button-{digest}"
+    control = f".st-key-{key} :is(button, a)"
+    rules = []
+    if size:
+        height, padding, font = size
+        rules.append(
+            f"{control} {{min-height: {height}px; padding: 0 {padding}px;}}"
+            f"{control}, {control} p {{font-size: {font}px; line-height: 1.25;}}"
+        )
+    if destructive:
+        rules.append(
+            f"{control} {{background-color: #b42318; border-color: #b42318; color: white;}}"
+            f"{control}:hover {{background-color: #912018; border-color: #912018; color: white;}}"
+        )
+    st.html(f"<style>{''.join(rules)}</style>")
+    options = {"width": "content"} if "width" in FLEX_OPTIONS else {}
+    return st.container(key=key, **options)
+
+
 @component("Button", "IconButton", "FollowUpItem")
 def button(context: ComponentContext, props: Props) -> None:
     label = string(props.get("label", props.get("name", props.get("text"))))
-    context.button(
-        label or "Continue",
-        props.get("action", props.get("share")),
-        primary=props.get("variant", "primary") == "primary",
-    )
+    with _button_container(context, props):
+        context.button(
+            label or "Continue",
+            props.get("action", props.get("share")),
+            primary=props.get("variant", "primary") == "primary",
+        )
 
 
 @component("Buttons")

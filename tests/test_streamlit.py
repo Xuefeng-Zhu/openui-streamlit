@@ -154,6 +154,31 @@ st.session_state.issues = issues
     assert "render-error" not in app.json[0].value
 
 
+def test_button_size_and_destructive_style_preserve_native_actions():
+    app = _app(FIXTURE_APP)
+    app.session_state.source = """
+root = Stack([compact, danger, plain])
+compact = Button("Delete", null, "secondary", "normal", "extra-small")
+danger = Button("Delete", @ToAssistant("Delete item"), "secondary", "destructive", "large")
+plain = Button("Keep")
+"""
+    app.session_state.library = library_spec()
+    app.session_state.tools = None
+    app.session_state.events = []
+    app.run()
+    assert not app.exception and not app.error
+    assert [button.label for button in app.button] == ["Delete", "Delete", "Keep"]
+    compact, danger = [element.proto.body for element in app.get("html")]
+    assert "min-height: 26px" in compact and "background-color" not in compact
+    assert "min-height: 48px" in danger and "background-color: #b42318" in danger
+    assert compact.split("{")[0] != danger.split("{")[0]
+
+    app.button[1].click().run()
+    assert not app.exception and not app.error
+    (event,) = app.session_state.events
+    assert event["humanFriendlyMessage"] == "Delete item"
+
+
 def test_legacy_url_button_dispatches_once_before_offering_a_native_link(monkeypatch):
     monkeypatch.setattr("openui_streamlit._render.LINK_BUTTON_CALLBACKS", False)
     app = _app(FIXTURE_APP)
