@@ -172,7 +172,8 @@ def _button_container(context: ComponentContext, props: Props):
 
     # Keep host keys and program text out of CSS, including during streaming previews.
     digest = hashlib.sha256(context.widget_key("button").encode()).hexdigest()
-    key = f"openui-button-{digest}"
+    # Streamlit 1.40 truncates container CSS classes at the first hyphen.
+    key = f"openui_button_{digest}"
     control = f".st-key-{key} :is(button, a)"
     rules = []
     if size:
