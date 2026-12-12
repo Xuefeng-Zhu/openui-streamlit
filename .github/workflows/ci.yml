@@ -44,4 +44,5 @@ jobs:
           .github/check.sh "$wheel_python" -m pip install --require-hashes --only-binary=:all: -r "$REQUIREMENTS"
           .github/check.sh "$wheel_python" -m pip install --no-deps dist/*.whl
           .github/check.sh "$wheel_python" -m pip check
+          .github/check.sh "$wheel_python" -I -c "import openui_streamlit"
           .github/check.sh "$wheel_python" -m pytest -q tests/test_example.py

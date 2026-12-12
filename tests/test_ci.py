@@ -16,6 +16,9 @@ ROOT = Path(__file__).resolve().parents[1]
         ("echo 'ERROR: probe'", 1),
         ("exit 7", 7),
         ("echo 'WARNING: probe'", 0),
+        (r"printf '\033[31mERROR:\033[0m probe\n'", 1),
+        (r"printf 'working\rSCRIPT ERROR: probe\n' >&2", 1),
+        ("echo 'ERROR: probe' >&2; exit 7", 7),
     ],
 )
 def test_ci_test_step(tmp_path, probe, expected):
