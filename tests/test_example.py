@@ -1,9 +1,16 @@
 """Run the offline example as a Streamlit app."""
 
+import os
 import re
+import sysconfig
 from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
+import streamlit as st
 from streamlit.testing.v1 import AppTest
+
+import openui_streamlit
 
 CHECKOUT = Path(__file__).resolve().parents[1]
 
@@ -20,6 +27,7 @@ def test_readme_hello_snippet(tmp_path):
     assert app.text_input[0].placeholder == "Type your name"
 
 
+@patch.dict(os.environ, OPENUI_API_KEY="")
 def test_example_replay_handles_filter_submission_and_opens_live_chat():
     example = CHECKOUT / "examples" / "app.py"
     app = AppTest.from_file(str(example), default_timeout=20).run()
@@ -31,7 +39,15 @@ def test_example_replay_handles_filter_submission_and_opens_live_chat():
     app.selectbox[0].set_value("coastal").run()
     assert app.dataframe[0].value["0"].tolist() == ["Oakland", "Portland"]
 
-    app.sidebar.selectbox[0].set_value("Sample replay · Fulfillment and handoff").run()
+    with patch.object(st, "button", wraps=st.button) as button:
+        app.sidebar.selectbox[0].set_value("Sample replay · Fulfillment and handoff").run()
+    # The filter appears before the handoff form and becomes interactive on completion.
+    reset_states = [
+        call.kwargs.get("disabled", False)
+        for call in button.call_args_list
+        if call.args == ("Reset region",)
+    ]
+    assert reset_states and reset_states[0] and not reset_states[-1]
     assert not app.exception
     assert app.metric[0].value == "1284"
 
@@ -47,6 +63,7 @@ def test_example_replay_handles_filter_submission_and_opens_live_chat():
     assert app.session_state.handoffs == [
         {"region": "coastal", "note": "Check the Portland backlog."}
     ]
+    assert "Coastal · Check the Portland backlog." in [item.value for item in app.text]
     assert app.session_state.turns == ["Summarize the saved handoff"]
     assert app.text_area[0].value == ""
     assert not next(button for button in app.button if button.label == "Save handoff").disabled
@@ -56,3 +73,21 @@ def test_example_replay_handles_filter_submission_and_opens_live_chat():
     assert app.chat_input[0].placeholder == "Ask OpenUI"
     assert app.sidebar.expander[0].label == "System prompt"
     assert "load_shipments(region: string)" in app.sidebar.code[0].value
+
+
+def check_installed_package():
+    installed = Path(openui_streamlit.__file__).resolve().parent
+    assert installed == Path(sysconfig.get_path("purelib")).resolve() / "openui_streamlit"
+    source = CHECKOUT / "src" / "openui_streamlit"
+    for path in source.rglob("*"):
+        if path.suffix in {".py", ".json"}:
+            relative = path.relative_to(source)
+            assert (installed / relative).read_bytes() == path.read_bytes(), relative
+
+
+if __name__ == "__main__":
+    # Exercise the install without adding pytest or other development dependencies.
+    check_installed_package()
+    with TemporaryDirectory() as directory:
+        test_readme_hello_snippet(Path(directory))
+    test_example_replay_handles_filter_submission_and_opens_live_chat()

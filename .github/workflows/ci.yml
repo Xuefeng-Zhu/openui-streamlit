@@ -35,14 +35,5 @@ jobs:
           .github/check.sh ruff format --check .
       - name: Test
         run: .github/check.sh python -m pytest
-      - name: Build wheel
-        run: .github/check.sh python -m build --wheel --no-isolation
-      - name: Smoke-test the wheel in a fresh environment
-        run: |
-          .github/check.sh python -m venv "$RUNNER_TEMP/openui-wheel"
-          wheel_python="$RUNNER_TEMP/openui-wheel/bin/python"
-          .github/check.sh "$wheel_python" -m pip install --require-hashes --only-binary=:all: -r "$REQUIREMENTS"
-          .github/check.sh "$wheel_python" -m pip install --no-deps dist/*.whl
-          .github/check.sh "$wheel_python" -m pip check
-          .github/check.sh "$wheel_python" -I -c "import openui_streamlit"
-          .github/check.sh "$wheel_python" -m pytest -q tests/test_example.py
+      - name: Build and exercise the wheel in a blank consumer
+        run: .github/check.sh bash .github/check-wheel.sh "$REQUIREMENTS"

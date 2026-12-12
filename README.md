@@ -8,8 +8,11 @@ an OpenAI-compatible endpoint into a chat.
 
 ## Quickstart
 
-From this repository's checkout, create a virtual environment and run the
-offline fulfillment example.
+Use Python 3.10 or newer with pip and venv. From the checkout, run these
+commands in Bash. Pip installs Streamlit, Altair, pandas, HTTPX and pyuca
+with the version constraints in [pyproject.toml](pyproject.toml). The wheel
+includes the OpenUI library schema. The offline app reads recordings from
+`examples/fulfillment.replay.json` and `examples/replays/` beside the app.
 
 ```sh
 python -m venv .venv
@@ -37,6 +40,32 @@ name = Input("name", "Type your name")
 render(source, key="welcome")
 ```
 
+### Export and test a wheel
+
+From the checkout with the virtual environment active, build a wheel for
+another project. In a fresh environment, install the resulting `.whl` with
+`python -m pip install /path/to/file.whl` and run the Hello program above.
+
+```sh
+python -m pip install build pytest
+python -m build --wheel
+python -m pytest -q tests/test_example.py
+```
+
+To repeat the clean installation check on Linux with Python 3.12, use
+the commands below from the checkout in a fresh virtual environment.
+Use `minimum.txt` in place of `latest.txt` to check Streamlit 1.40.
+The check builds a new wheel, downloads hash-verified packages, then installs
+the wheel and its dependencies offline in a temporary environment. It checks
+the installed modules and schema against the checkout and runs Hello and
+the replay outside the checkout without credentials.
+
+```sh
+requirements=.github/requirements/latest.txt
+python -m pip install --require-hashes --only-binary=:all: -r "$requirements"
+.github/check.sh bash .github/check-wheel.sh "$requirements"
+```
+
 ### Stack layout
 
 ```openui
@@ -61,6 +90,12 @@ Streamlit's default vertical flow and spacing. [Streamlit 1.40 columns](https://
 region to refetch the sample shipment rows. Choose **Sample replay ·
 Fulfillment and handoff** to try form validation and save a handoff note
 through a Python tool. The replays need no API credentials.
+
+Watch the region controls appear while the form loads. Once the controls
+are enabled, select **Coastal**. The order count changes from 1284 to 856.
+Enter `Check the Portland backlog.` and click **Save handoff**. The note
+appears under **Saved handoffs** with the selected region. The cleared
+required field shows a validation message.
 
 ### Live mode
 
