@@ -860,5 +860,7 @@ def stream(
         view.native_output.setdefault(path, output)
     runtime.load(parser.end(), source=parser.source)
     view.requested_source = None
+    # Discard preview children before Streamlit reuses their paths for final controls.
+    body.empty()
     _finish(body, context, on_error=on_error, on_errors=on_errors, debug=debug)
     return runtime
