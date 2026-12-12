@@ -1,0 +1,4 @@
+pip
+build
+hatchling>=1.27
+editables
