@@ -208,7 +208,7 @@ def image(context: ComponentContext, props: Props) -> None:
 
 @component("ImageGallery")
 def gallery(context: ComponentContext, props: Props) -> None:
-    images = props.get("images", ())
+    images = [item for item in props.get("images", ()) if item is not None]
     for offset in range(0, len(images), 3):
         row = images[offset : offset + 3]
         for pane, item in zip(st.columns(len(row)), row, strict=True):
@@ -422,7 +422,11 @@ def tag(context: ComponentContext, props: Props) -> None:
 
 @component("TagBlock")
 def tags(context: ComponentContext, props: Props) -> None:
-    labels = [f":gray-badge[{_plain_markdown(string(value))}]" for value in props.get("tags", [])]
+    labels = [
+        f":gray-badge[{_plain_markdown(string(value))}]"
+        for value in props.get("tags", [])
+        if value is not None
+    ]
     if labels:
         st.markdown(" ".join(labels))
 

@@ -49,7 +49,7 @@ def test_example_replay_handles_filter_submission_and_opens_live_chat():
     ]
     assert app.session_state.turns == ["Summarize the saved handoff"]
     assert app.text_area[0].value == ""
-    assert next(button for button in app.button if button.label == "Save handoff").disabled
+    assert not next(button for button in app.button if button.label == "Save handoff").disabled
 
     app.sidebar.radio[0].set_value("Live LLM").run()
     assert not app.exception

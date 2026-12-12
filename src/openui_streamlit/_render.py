@@ -262,11 +262,6 @@ class ComponentContext:
         validates = primary and self.form is not None and not is_link
         if validates and isinstance(action, Action):
             validates = any(self._submits(step) for step in action.steps)
-        blocked = (
-            not self.disabled
-            and validates
-            and not self.runtime.validate_form(self.fields, form=self.form)
-        )
 
         async def dispatch() -> None:
             if before is not None:
@@ -285,7 +280,7 @@ class ComponentContext:
             )
             return
 
-        disabled = self.disabled or blocked or (is_link and url is None)
+        disabled = self.disabled or (is_link and url is None)
         st.button(
             label,
             key=self.widget_key(part),

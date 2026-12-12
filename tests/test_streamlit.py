@@ -569,6 +569,116 @@ stream(chunks(), key="paused-sync")
     assert [item.value for item in app.markdown] == ["Ready now"]
 
 
+def test_stream_signup_enables_both_buttons_and_validates_on_click(monkeypatch):
+    monkeypatch.setattr("openui_streamlit._render._PREVIEW_INTERVAL", 0)
+    buttons = []
+    button = st.button
+
+    def observe(label, **kwargs):
+        buttons.append((label, kwargs["disabled"]))
+        return button(label, **kwargs)
+
+    monkeypatch.setattr(st, "button", observe)
+    app = _app("""
+import streamlit as st
+from openui_streamlit import render, stream
+
+source = '''root = Stack([title, form])
+title = TextContent("Sign up", "large-heavy")
+form = Form("signup", actions, [nameField, emailField])
+nameField = FormControl("Name", Input("name", "Your name", "text", {required: true}))
+emailField = FormControl("Email", Input("email", "you@example.com", "email", {required: true, email: true}))
+actions = Buttons([submitBtn, cancelBtn], "row")
+submitBtn = Button("Submit", @ToAssistant("Sign me up"), "primary")
+cancelBtn = Button("Cancel", @ToAssistant("Cancel sign up"), "secondary")'''
+if "events" not in st.session_state:
+    st.session_state.events = []
+    stream(source.splitlines(keepends=True), key="signup", on_action=st.session_state.events.append)
+else:
+    render(source, key="signup", on_action=st.session_state.events.append)
+""").run()
+    assert not app.exception
+    assert buttons[-4:] == [
+        ("Submit", True),
+        ("Cancel", True),
+        ("Submit", False),
+        ("Cancel", False),
+    ]
+    app.button[0].click().run()
+    assert not app.exception and not app.session_state.events
+    assert [e.value for e in app.error] == [
+        "Name: This field is required",
+        "Email: This field is required",
+    ]
+    app.text_input[0].set_value("Ada")
+    app.text_input[1].set_value("bad").run()
+    app.button[0].click().run()
+    assert not app.exception and not app.session_state.events
+    assert [e.value for e in app.error] == ["Email: Please enter a valid email"]
+    app.text_input[1].set_value("ada@example.org").run()
+    app.button[0].click().run()
+    assert not app.exception and not app.error
+    (event,) = app.session_state.events
+    assert event["humanFriendlyMessage"] == "Sign me up"
+    assert event["formName"] == "signup"
+    assert event["formState"] == {
+        "signup": {
+            "name": {"componentType": "input", "value": "Ada"},
+            "email": {"componentType": "input", "value": "ada@example.org"},
+        }
+    }
+
+
+@pytest.mark.parametrize(
+    ("prop", "block"),
+    [
+        ("tags", 'TagBlock(["A",null,"B"])'),
+        (
+            "images",
+            'ImageGallery([{src:"https://example.org/a.jpg",alt:"A"},null,{src:"https://example.org/b.jpg",alt:"B"}])',
+        ),
+        ("defaultValue", 'Slider("score","discrete",0,10,1,[1,null,3],"Scores")'),
+    ],
+)
+def test_nullable_lists_preserve_data_and_render_siblings(prop, block):
+    from openui_streamlit._components import IMAGE_ALT_TEXT
+    from openui_streamlit.lang import StreamingParser
+
+    app = _app("""
+import streamlit as st
+from openui_streamlit import render
+render(st.session_state.runtime, key="nullable")
+""")
+    runtime = Runtime(library_spec())
+    app.session_state.runtime = runtime
+    parser = StreamingParser(runtime.library)
+    source = f'root = Stack([block,TextContent("OK")])\nblock = {block}'
+    for final in (False, True):
+        runtime.load(parser.push("" if final else source, final=final), source=source)
+        app.run()
+        assert not app.exception and not app.error
+        assert not runtime.diagnostics and not runtime.frame.errors
+        assert runtime.frame.program.final is final
+        values = runtime.frame.root.props["children"][0].props[prop]
+        assert len(values) == 3 and values[1] is None
+        assert app.markdown[-1].value == "OK"
+        if prop == "tags":
+            assert app.markdown[0].value == ":gray-badge[A] :gray-badge[B]"
+        elif prop == "images":
+            if IMAGE_ALT_TEXT:
+                images = app.get("image") or app.get("imgs")
+                assert [item.proto.imgs[0].alt for item in images] == ["A", "B"]
+            else:
+                a, b = app.get("html")
+                assert 'alt="A"' in a.proto.body and 'alt="B"' in b.proto.body
+        else:
+            assert app.slider[0].value == (1, 3)
+    if prop == "defaultValue":
+        app.slider[0].set_value((1.0, 4.0)).run()
+        assert not app.exception and not app.error
+        assert app.slider[0].value == (1, 4)
+
+
 def test_inline_validation_blocks_primary_submit():
     app = _app("""
 import streamlit as st
@@ -584,10 +694,14 @@ send = Button("Send", @ToAssistant("Send note"))
 """).run()
     assert not app.exception
     assert app.error[0].value == "Email address: This field is required"
-    assert app.button[0].disabled
+    assert not app.button[0].disabled
+    app.button[0].click().run()
+    assert not app.exception and app.error
     app.text_input[0].set_value("invalid").run()
     assert app.error[0].value == "Email address: Please enter a valid email"
-    assert app.button[0].disabled
+    assert not app.button[0].disabled
+    app.button[0].click().run()
+    assert not app.exception and app.error
     assert app.session_state.events == []
     app.text_input[0].set_value("support@example.com").run()
     assert not app.error and not app.button[0].disabled
@@ -612,11 +726,9 @@ send = Button("Send", @ToAssistant("Save preferences"))
 """).run()
     assert not app.exception
     assert app.error[0].value == "Updates: At least one option is required"
-    assert app.button[0].disabled
-    # Simulate a click sent by a browser that still has an enabled button.
-    app.button[0].proto.disabled = False
+    assert not app.button[0].disabled
     app.button[0].click().run()
-    assert app.button[0].disabled
+    assert not app.exception and app.error
     assert app.session_state.events == []
 
     app.checkbox[0].check().run()

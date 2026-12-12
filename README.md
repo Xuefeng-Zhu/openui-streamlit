@@ -4,6 +4,8 @@ Render [OpenUI Lang](https://github.com/thesysdev/openui) as native Streamlit
 widgets. Mount an existing program, replay text chunks, or stream answers from
 an OpenAI-compatible endpoint into a chat.
 
+[OpenUI Lang conformance](CONFORMANCE.md)
+
 ## Quickstart
 
 From this repository's checkout, create a virtual environment and run the

@@ -201,8 +201,8 @@ def _input(context: ComponentContext, props: Props) -> None:
         _calendar(context, label, value, changed, help_text, is_range=props.get("mode") == "range")
     elif kind == "Slider":
         lower, upper, step = _slider_limits(props)
-        values = value if isinstance(value, list) and value else [lower]
-        values = [max(lower, min(upper, float(item))) for item in values[:2]]
+        values = [item for item in value if item is not None] if isinstance(value, list) else []
+        values = [max(lower, min(upper, float(item))) for item in values[:2]] or [lower]
         selected = values[0] if len(values) == 1 else tuple(sorted(values))
         if lower == upper:
             st.caption(f"{label} · {lower:g}")
