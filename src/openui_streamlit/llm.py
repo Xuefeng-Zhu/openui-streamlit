@@ -35,6 +35,7 @@ class CompletionError(RuntimeError):
 
 
 async def _events(response: httpx.Response) -> AsyncIterator[str]:
+    # Only a blank line dispatches an SSE event. EOF may cut off a completion marker.
     data: list[str] = []
     async for line in response.aiter_lines():
         if not line:
@@ -43,8 +44,6 @@ async def _events(response: httpx.Response) -> AsyncIterator[str]:
                 data.clear()
         elif line.startswith("data:"):
             data.append(line[5:].removeprefix(" "))
-    if data:
-        yield "\n".join(data)
 
 
 class LLM:
