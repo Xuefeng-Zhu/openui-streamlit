@@ -79,6 +79,8 @@ def main() -> None:
 
         rerun(page.get_by_role("button", name="Resolve siblings").click)
         expect(page.get_by_text("Late sibling", exact=True)).to_be_visible()
+        # Streamlit 1.40 briefly retains the previous layout during a rerun.
+        expect(details).to_have_count(1)
         expect(details).to_be_visible()
         expect(note).to_be_visible()
         expect(note).to_have_value("Keep my note")
