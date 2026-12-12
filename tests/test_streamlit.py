@@ -11,7 +11,7 @@ from test_conformance import INTERACTIONS, case_id, check_interactions, json_fil
 
 from openui_streamlit import Runtime, library_spec
 from openui_streamlit._components import FLEX_OPTIONS, STATEFUL_EXPANDER, STATEFUL_TABS
-from openui_streamlit._render import RENDERERS
+from openui_streamlit._render import LINK_BUTTON_CALLBACKS, RENDERERS
 from openui_streamlit.lang import CallableTools
 
 FIXTURE_APP = """
@@ -93,11 +93,87 @@ def test_level_two_streamlit_widgets(case, library):
         step = next(steps, None)
 
     assert not app.exception
-    assert link_urls == [
+    expected_urls = [
         event["params"]["url"] for event in expected["events"] if event["type"] == "open_url"
     ]
-    expected["events"] = [event for event in expected["events"] if event["type"] != "open_url"]
+    if LINK_BUTTON_CALLBACKS:
+        assert link_urls == expected_urls
+        # A Chromium test activates the combined native link and callback.
+        expected["events"] = [event for event in expected["events"] if event["type"] != "open_url"]
+    else:
+        assert [link.proto.url for link in app.get("link_button")] == expected_urls
     check_interactions(expected, events, app.session_state.runtime.state, calls)
+
+
+def test_stream_checkbox_forward_reference_at_every_split(monkeypatch):
+    monkeypatch.setattr("openui_streamlit._render._PREVIEW_INTERVAL", 0)
+    app = _app("""
+import streamlit as st
+from openui_streamlit import stream
+
+source = (
+    'root = Stack([TextContent("valid"),CheckBoxGroup("checks",[CheckBoxItem("one","descr",key)])])'
+    '\\nkey = "k"'
+)
+finished = []
+for split in range(1, len(source)):
+    runtime = stream((source[:split], source[split:]), key=str(split))
+    finished.append(runtime.program.final)
+st.session_state.finished = finished
+""").run()
+    assert not app.exception
+    assert app.session_state.finished == [True] * 103
+    assert [item.value for item in app.markdown].count("valid") == 103
+    assert [(item.label, item.disabled) for item in app.checkbox] == [("one", False)] * 103
+
+
+def test_incomplete_and_incompatible_widget_options_leave_siblings_drawable(monkeypatch):
+    monkeypatch.setattr("openui_streamlit._render._PREVIEW_INTERVAL", 0)
+    app = _app("""
+import streamlit as st
+from openui_streamlit import render, stream
+
+issues = []
+stream(
+    ['root = Stack([TextContent("kept"),Select("select",[SelectItem(key,"One")])])',
+     '\\nkey = "k"'],
+    key="select", debug=True, on_error=issues.append,
+)
+render(
+    'root = Stack([TextContent("also kept"),CheckBoxGroup("checks",'
+    '[TextContent("bad"),CheckBoxItem("good","description","good")])])',
+    key="checkbox", on_error=issues.append,
+)
+st.session_state.issues = issues
+""").run()
+    assert not app.exception
+    assert [item.label for item in app.checkbox] == ["good"]
+    assert app.selectbox[0].options == ["One"]
+    assert {"kept", "also kept"} <= {item.value for item in app.markdown}
+    assert not any(issue.code == "render-error" for issue in app.session_state.issues)
+    assert "render-error" not in app.json[0].value
+
+
+def test_legacy_url_button_dispatches_once_before_offering_a_native_link(monkeypatch):
+    monkeypatch.setattr("openui_streamlit._render.LINK_BUTTON_CALLBACKS", False)
+    app = _app(FIXTURE_APP)
+    app.session_state.source = 'root = Button("Guide", @OpenUrl("http://127.0.0.1/guide"))'
+    app.session_state.library = library_spec()
+    app.session_state.tools = None
+    app.session_state.events = []
+    app.run()
+    assert not app.exception and not app.get("link_button")
+    assert app.session_state.events == []
+
+    app.button[0].click().run()
+    assert not app.exception
+    (event,) = app.session_state.events
+    assert event["type"] == "open_url"
+    assert event["params"] == {"url": "http://127.0.0.1/guide"}
+    (link,) = app.get("link_button")
+    assert link.proto.url == event["params"]["url"] and not link.proto.disabled
+    app.run()
+    assert app.session_state.events == [event]
 
 
 def test_progressive_dashboard_finalizes_then_runs_queries(monkeypatch):
@@ -296,32 +372,135 @@ else:
     assert [widget.key for widget in app.text_input] == [widget.key for widget in batch.text_input]
 
 
-def test_stream_coalesces_a_burst_and_flushes_the_last_delta(monkeypatch):
+_CUSTOM_RENDER_APP = """
+import streamlit as st
+from openui_streamlit import Library, render, stream
+
+def draw(ctx, props, children):
+    label = props["label"]
+    st.markdown(label if label != "broken" else "partial output")
+    st.button("Custom action", key=ctx.widget_key(), disabled=ctx.disabled)
+    if label == "broken":
+        raise ValueError("renderer failed")
+
+library = Library()
+library.register("Custom", {"label": {"type": "string"}}, render=draw)
+if st.session_state.get("preview"):
+    runtime = stream(
+        ['root = Custom("healthy")\\n', 'root = Custom("broken")'],
+        key="custom", library=library, on_error=st.session_state.issues.append,
+    )
+else:
+    runtime = render(
+        st.session_state.source, key="custom", library=library,
+        on_error=st.session_state.issues.append,
+    )
+"""
+
+
+def test_custom_renderer_keeps_last_good_output_on_a_failed_rerun():
+    app = _app(_CUSTOM_RENDER_APP)
+    app.session_state.issues = []
+    app.session_state.source = (
+        'root = Stack([late, content, TextContent("sibling")])\ncontent = Custom("healthy")'
+    )
+    app.run()
+    assert not app.exception and not app.error
+    assert [item.value for item in app.markdown] == ["healthy", "sibling"]
+    assert not app.button[0].disabled
+
+    app.session_state.source = app.session_state.source.replace('"healthy"', '"broken"')
+    app.session_state.source += '\nlate = TextContent("new sibling")'
+    app.run()
+    assert not app.exception
+    assert [item.value for item in app.markdown] == ["new sibling", "healthy", "sibling"]
+    assert app.button[0].disabled
+    assert [item.value for item in app.error] == ["Custom: renderer failed"]
+    assert [issue.code for issue in app.session_state.issues] == ["render-error"]
+
+    app.session_state.source = app.session_state.source.replace('"broken"', '"recovered"')
+    app.run()
+    assert not app.exception and not app.error
+    assert [item.value for item in app.markdown] == ["new sibling", "recovered", "sibling"]
+    assert not app.button[0].disabled
+
+
+def test_custom_renderer_discards_failed_preview_output(monkeypatch):
+    from streamlit.runtime.forward_msg_queue import ForwardMsgQueue
+
+    emitted = []
+    enqueue = ForwardMsgQueue.enqueue
+
+    def observe(queue, message):
+        if message.delta.new_element.HasField("markdown"):
+            emitted.append(message.delta.new_element.markdown.body)
+        return enqueue(queue, message)
+
+    monkeypatch.setattr(ForwardMsgQueue, "enqueue", observe)
+    monkeypatch.setattr("openui_streamlit._render._PREVIEW_INTERVAL", 0)
+    app = _app(_CUSTOM_RENDER_APP)
+    app.session_state.issues = []
+    app.session_state.preview = True
+    app.run()
+    assert not app.exception
+    assert emitted == ["healthy", "healthy", "healthy"]
+    assert [item.value for item in app.markdown] == ["healthy"]
+    assert [issue.code for issue in app.session_state.issues] == ["render-error"]
+
+
+def test_custom_renderer_clears_partial_writes_when_staging_is_unavailable(monkeypatch):
+    from contextlib import nullcontext
+
+    monkeypatch.setattr("openui_streamlit._render.stage_messages", nullcontext)
+    app = _app(_CUSTOM_RENDER_APP)
+    app.session_state.issues = []
+    app.session_state.source = 'root = Stack([Custom("broken"),TextContent("sibling")])'
+    app.run()
+    assert not app.exception
+    assert [item.value for item in app.markdown] == ["sibling"]
+    assert [item.value for item in app.error] == ["Custom: renderer failed"]
+
+
+def test_stream_parses_every_delta_but_coalesces_display_during_a_burst(monkeypatch):
     from openui_streamlit import _render
 
-    calls = []
+    draws = []
+    parsed = []
     draw = _render._draw
+    parser = _render.StreamingParser
 
     def track(*args, **kwargs):
-        calls.append(kwargs.get("preview", False))
+        draws.append(kwargs.get("preview", False))
         return draw(*args, **kwargs)
+
+    class ObservedParser(parser):
+        def push(self, chunk, *, final=False):
+            result = super().push(chunk, final=final)
+            fresh = parser(self.library).push(self.source, final=final)
+            assert result == fresh, self.source
+            parsed.append((chunk, final))
+            return result
 
     monkeypatch.setattr(_render, "monotonic", lambda: 1.0)
     monkeypatch.setattr(_render, "_draw", track)
+    monkeypatch.setattr(_render, "StreamingParser", ObservedParser)
     app = _app(r"""
 import streamlit as st
 from openui_streamlit import stream
 
-st.session_state.runtime = stream(
-    ['root = Stack([early, late])\n', 'early = TextContent("First")\n',
-     'late = TextContent("End', ' of stream")'],
-    key="burst",
+st.session_state.source = (
+    'root = Stack([early, late])\n'
+    'early = TextContent("First")\n'
+    'late = TextContent("End of stream")'
 )
+st.session_state.runtime = stream(iter(st.session_state.source), key="burst")
 """).run()
     assert not app.exception and not app.error
-    assert calls == [True, False]
+    source = app.session_state.source
+    assert parsed == [(chunk, False) for chunk in source] + [("", True)]
+    assert draws == [True, False]
     assert [item.value for item in app.markdown] == ["First", "End of stream"]
-    assert app.session_state.runtime.source.endswith('End of stream")')
+    assert app.session_state.runtime.source == source
 
 
 def test_async_stream_flushes_a_buffered_preview_while_waiting_for_more_deltas(monkeypatch):

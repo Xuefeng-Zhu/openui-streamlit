@@ -54,6 +54,7 @@ class Deferred:
     statement_id: str
     locals: Mapping[str, Any]
     stack: tuple[str, ...]
+    definitions: Mapping[str, Expr] = field(default_factory=dict, repr=False)
 
 
 @dataclass(frozen=True)

@@ -11,18 +11,18 @@ from contextvars import copy_context
 from dataclasses import asdict, dataclass, field, replace
 from functools import lru_cache
 from queue import Empty, Queue
-from threading import Thread, get_ident
+from threading import Thread
 from time import monotonic
 from typing import Any
 
 import streamlit as st
 from streamlit.delta_generator import DeltaGenerator
-from streamlit.proto.ForwardMsg_pb2 import ForwardMsg
-from streamlit.runtime.scriptrunner import add_script_run_ctx, get_script_run_ctx
+from streamlit.runtime.scriptrunner import add_script_run_ctx
 
 from ._components import COMPONENTS, web_url
 from ._data import DATA_COMPONENTS
 from ._inputs import FORM_COMPONENTS, fields_in
+from ._streamlit_messages import NativeOutput, stage_messages
 from ._theme import Theme, ThemeOverride, resolve_theme
 from .lang import (
     Action,
@@ -94,6 +94,7 @@ class _View:
     navigation: dict[str, Any] = field(default_factory=dict)
     trace: deque[_Preview] = field(default_factory=lambda: deque(maxlen=32))
     trace_source: str = ""
+    native_output: dict[Path, NativeOutput] = field(default_factory=dict)
 
     def widget_key(self, path: Path, part: str, *, preview: bool = False) -> str:
         namespace = f"{self.namespace}:preview:{self.preview}" if preview else self.namespace
@@ -117,6 +118,8 @@ class ComponentContext:
     node: Element | None = None
     container: DeltaGenerator | None = None
     _errors: list[OpenUIError] = field(default_factory=list)
+    _drawn_custom: set[Path] = field(default_factory=set)
+    _staged_custom: dict[Path, NativeOutput] | None = None
 
     @property
     def runtime(self) -> Runtime:
@@ -192,9 +195,7 @@ class ComponentContext:
         context = replace(self, node=node)
         try:
             if custom is not None:
-                container = st.container()
-                with container:
-                    custom(replace(context, container=container), node.props)
+                context._draw_custom(custom, node)
             elif renderer is not None:
                 renderer(context, node.props)
             else:
@@ -205,6 +206,38 @@ class ComponentContext:
                 OpenUIError("runtime", "render-error", message, node.statement_id, node.type)
             )
             st.error(message, icon="❌")
+
+    def _draw_custom(self, factory: Callable, node: Element) -> None:
+        path = self._path
+        self._drawn_custom.add(path)
+        children: dict[Path, NativeOutput] = {}
+
+        def draw(container: DeltaGenerator) -> None:
+            with container:
+                factory(replace(self, container=container, _staged_custom=children), node.props)
+
+        stage = None
+        try:
+            with stage_messages() as stage:
+                if stage is None:
+                    slot = st.empty()
+                    try:
+                        draw(slot.container())
+                    except Exception:
+                        slot.empty()
+                        raise
+                    return
+                draw(st.container())
+        except Exception:
+            if stage is not None:
+                stage.restore(self._view.native_output.get(path, ()))
+            raise
+
+        snapshot = stage.snapshot()
+        stage.publish()
+        output = self._view.native_output if self._staged_custom is None else self._staged_custom
+        output.update(children)
+        output[path] = snapshot
 
     def button(
         self,
@@ -226,7 +259,7 @@ class ComponentContext:
         if isinstance(action, dict) and action.get("type") == "open_url":
             is_link, url = True, web_url(action.get("url", (action.get("params") or {}).get("url")))
 
-        validates = primary and self.form is not None
+        validates = primary and self.form is not None and not is_link
         if validates and isinstance(action, Action):
             validates = any(self._submits(step) for step in action.steps)
         blocked = (
@@ -238,24 +271,27 @@ class ComponentContext:
         async def dispatch() -> None:
             if before is not None:
                 before()
-            await self._dispatch(action, validate=validates, show_link=not is_link)
+            await self._dispatch(action, validate=validates, show_link=not native_link)
 
-        if is_link and url is not None:
-            options = {}
-            if LINK_BUTTON_CALLBACKS:
-                options["key"] = self.widget_key(part)
-                if not self.disabled:
-                    options["on_click"] = self._view.pending.append
-                    options["args"] = (dispatch,)
-            st.link_button(label, url, disabled=self.disabled, **options)
+        native_link = url is not None and LINK_BUTTON_CALLBACKS
+        if native_link:
+            callback = (
+                {}
+                if self.disabled
+                else {"on_click": self._view.pending.append, "args": (dispatch,)}
+            )
+            st.link_button(
+                label, url, key=self.widget_key(part), disabled=self.disabled, **callback
+            )
             return
 
+        disabled = self.disabled or blocked or (is_link and url is None)
         st.button(
             label,
             key=self.widget_key(part),
             type="primary" if primary else "secondary",
-            disabled=self.disabled or blocked or is_link,
-            on_click=None if self.disabled or is_link else self._view.pending.append,
+            disabled=disabled,
+            on_click=None if disabled else self._view.pending.append,
             args=(dispatch,),
         )
 
@@ -312,11 +348,16 @@ def _draw(
     if preview:
         context._view.preview += 1
     errors: list[OpenUIError] = []
+    drawn_custom: set[Path] = set()
     with slot.container():
         fields = tuple(fields_in(frame.root, context.runtime))
-        replace(context, disabled=preview, fields=fields, _errors=errors).children(
-            frame.root, slot="root"
-        )
+        replace(
+            context, disabled=preview, fields=fields, _errors=errors, _drawn_custom=drawn_custom
+        ).children(frame.root, slot="root")
+    if not preview:
+        output = context._view.native_output
+        for path in output.keys() - drawn_custom:
+            del output[path]
     return errors
 
 
@@ -370,34 +411,20 @@ def _replace_preview_leaf(
     preserve: bool,
 ) -> bool:
     count = len(errors)
-    script = get_script_run_ctx() if preserve else None
-    if script is None:
+    if not preserve:
         draw()
         return len(errors) == count
 
-    # Streamlit placeholders publish each call immediately. Hold the replacement
-    # messages until the renderer succeeds so a partial write cannot erase its slot.
-    enqueue = script._enqueue
-    drawing_thread = get_ident()
-    messages: list[ForwardMsg] = []
-
-    def stage(message: ForwardMsg) -> None:
-        if get_ident() == drawing_thread:
-            messages.append(message)
-        else:
-            enqueue(message)
-
-    script._enqueue = stage
-    try:
+    with stage_messages() as stage:
         draw()
-    finally:
-        script._enqueue = enqueue
     if len(errors) != count:
+        if stage is None:
+            slot.empty()
         return False
-    if not messages:
-        slot.empty()
-    for message in messages:
-        enqueue(message)
+    if stage is not None:
+        if not stage.messages:
+            slot.empty()
+        stage.publish()
     return True
 
 
@@ -665,7 +692,7 @@ def stream(
     runtime = view.runtime
     parser = StreamingParser(runtime.library)
     context = ComponentContext(view, library, on_action, (), resolve_theme(theme))
-    preview = replace(view, runtime=runtime.preview())
+    preview = replace(view, runtime=runtime.preview(), native_output=view.native_output.copy())
     preview_context = replace(context, _view=preview)
     body = st.empty()
     previous: Frame | None = None
@@ -674,15 +701,14 @@ def stream(
     view.trace.clear()
     view.trace_source = ""
     started = monotonic()
-    pending: list[str] = []
+    pending: Program | None = None
     next_preview = 0.0
 
     def publish_preview() -> None:
-        nonlocal last_drawable, previous, next_preview, retained
+        nonlocal last_drawable, previous, next_preview, pending, retained
         next_preview = monotonic() + _PREVIEW_INTERVAL
-        chunk = "".join(pending)
-        pending.clear()
-        program = parser.push(chunk)
+        program, pending = pending, None
+        assert program is not None
         frame = preview.runtime.load(program, source=parser.source)
         if frame.root is not None:
             last_drawable = program, parser.source
@@ -697,9 +723,10 @@ def stream(
                 )
 
     def push(chunk: str) -> None:
+        nonlocal pending
         if not isinstance(chunk, str):
             raise TypeError("OpenUI stream chunks must be strings.")
-        pending.append(chunk)
+        pending = parser.push(chunk)
         if monotonic() >= next_preview:
             publish_preview()
 
@@ -707,7 +734,7 @@ def stream(
         iterator = aiter(chunks)
         end = object()
         while True:
-            if not pending:
+            if pending is None:
                 chunk = await anext(iterator, end)
             else:
                 incoming = asyncio.ensure_future(anext(iterator, end))
@@ -748,7 +775,7 @@ def stream(
         try:
             while True:
                 requests.put(True)
-                timeout = max(0.0, next_preview - monotonic()) if pending else None
+                timeout = max(0.0, next_preview - monotonic()) if pending is not None else None
                 try:
                     chunk, error = incoming.get(timeout=timeout)
                 except Empty:
@@ -770,7 +797,7 @@ def stream(
     except (Exception, asyncio.CancelledError) as exc:
         issue = OpenUIError("stream", "stream-interrupted", str(exc))
         has_final_view = runtime.frame is not None and runtime.program.final
-        if pending and not has_final_view:
+        if pending is not None and not has_final_view:
             publish_preview()
         view.preview = preview.preview
         if has_final_view:
@@ -790,6 +817,7 @@ def stream(
                 _draw(body, preview_context, frame, preview=True)
                 view.preview = preview.preview
             view.runtime = preview.runtime
+            view.native_output = preview.native_output
         elif runtime.frame is not None:
             _draw(body, context, runtime.frame, preview=True)
         if not has_final_view:
@@ -801,7 +829,9 @@ def stream(
     view.preview = preview.preview
     view.links.clear()
     view.pending.clear()
-    runtime.load(parser.push("".join(pending), final=True), source=parser.source)
+    for path, output in preview.native_output.items():
+        view.native_output.setdefault(path, output)
+    runtime.load(parser.end(), source=parser.source)
     view.requested_source = None
     _finish(body, context, on_error=on_error, on_errors=on_errors, debug=debug)
     return runtime

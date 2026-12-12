@@ -15,13 +15,16 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("url", help="URL of the running navigation app")
     parser.add_argument("--legacy", action="store_true", help="Probe Streamlit 1.40 controls")
+    parser.add_argument("--replay-url", help="URL of the running offline example app")
+    parser.add_argument("--chromium", help="Path to an installed Chromium executable")
     options = parser.parse_args()
     with sync_playwright() as playwright:
-        browser = playwright.chromium.launch(args=["--no-sandbox"])
-        page = browser.new_page(viewport={"width": 1280, "height": 1000})
-        page.context.route(
-            "http://127.0.0.1:1/guide", lambda route: route.fulfill(body="Hub guide")
+        browser = playwright.chromium.launch(
+            executable_path=options.chromium, args=["--no-sandbox"]
         )
+        page = browser.new_page(viewport={"width": 1280, "height": 1000})
+        guide_url = "http://127.0.0.1:1/guide"
+        page.context.route(guide_url, lambda route: route.fulfill(body="Hub guide"))
         page.route(
             "http://127.0.0.1:1/loading-bay.svg",
             lambda route: route.fulfill(
@@ -87,11 +90,21 @@ def main() -> None:
         save.click()
         expect(page.get_by_text("Saved item: Unsaved", exact=True)).to_be_visible()
         expect(page.get_by_role("img", name="Shipment loading bay")).to_be_visible()
-        link = page.get_by_role("link", name="Open shipment guide")
+        expect(page.get_by_text("Guide events: 0", exact=True)).to_be_visible()
+        if options.legacy:
+            dispatch = page.get_by_role("button", name="Open shipment guide")
+            rerun(lambda: dispatch.press("Enter"))
+            expect(page.get_by_text("Guide events: 1", exact=True)).to_be_visible()
+            link = page.get_by_role("link", name="Open link")
+        else:
+            link = page.get_by_role("link", name="Open shipment guide")
         with page.expect_popup() as opened:
             link.press("Enter")
+        expect(opened.value).to_have_url(guide_url)
         expect(opened.value.get_by_text("Hub guide")).to_be_visible()
         opened.value.close()
+        expect(page.get_by_text("Guide events: 1", exact=True)).to_be_visible()
+        expect(page.get_by_text(guide_url, exact=True)).to_be_visible()
 
         opener = page.get_by_role("button", name="Open shipment details")
         opener.press("Enter")
@@ -113,10 +126,19 @@ def main() -> None:
         page.get_by_role("button", name="Start timed query").press("Enter")
         refreshed = page.get_by_text(re.compile(r"^Refresh count: (?:[3-9]|[1-9]\d+)$"))
         expect(refreshed).to_be_visible(timeout=20_000)
+        expect(page.get_by_text("Guide events: 1", exact=True)).to_be_visible()
         assert not page.get_by_test_id("stException").count()
-        print(
-            "Navigation and editor state survived. Image, link, dialog and timed query checks passed."
-        )
+        print("Navigation, editor, image, dialog and timed queries passed. One URL event received.")
+
+        if options.replay_url:
+            replay = browser.new_page()
+            replay.goto(options.replay_url)
+            expect(replay.get_by_text("Hub Shipments", exact=True)).to_be_visible()
+            selector = replay.get_by_role("combobox", name=re.compile(r"\bregion$"))
+            expect(replay.get_by_text("Hubs: 3", exact=True)).to_be_visible(timeout=15_000)
+            expect(selector).to_be_enabled()
+            assert not replay.get_by_test_id("stException").count()
+            print("Offline replay showed three hubs and an enabled region control.")
 
 
 if __name__ == "__main__":

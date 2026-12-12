@@ -29,11 +29,26 @@ INPUTS = {
     "CheckBoxGroup",
     "SwitchGroup",
 }
+_OPTION_TYPES = {
+    "CheckBoxGroup": "CheckBoxItem",
+    "SwitchGroup": "SwitchItem",
+    "Select": "SelectItem",
+    "RadioGroup": "RadioItem",
+    "Chips": "ChipItem",
+    "OptionCards": "OptionCard",
+}
 
 
-def _options(props: Props) -> Iterator[Props]:
-    for item in props.get("items", ()):
-        if isinstance(item, Element) and not item.props.get("disabled"):
+def _options(kind: str, props: Props) -> Iterator[Props]:
+    item_type = _OPTION_TYPES[kind]
+    key = "name" if kind in {"CheckBoxGroup", "SwitchGroup"} else "value"
+    for item in props.get("items") or ():
+        if (
+            isinstance(item, Element)
+            and item.type == item_type
+            and isinstance(item.props.get(key), str)
+            and not item.props.get("disabled")
+        ):
             yield item.props
 
 
@@ -51,7 +66,7 @@ def _field(kind: str, props: Props) -> Field:
         lower, _, _ = _slider_limits(props)
         value = [lower]
     if value is None and kind in {"CheckBoxGroup", "SwitchGroup"}:
-        value = {item["name"]: bool(item.get("defaultChecked")) for item in _options(props)}
+        value = {item["name"]: bool(item.get("defaultChecked")) for item in _options(kind, props)}
     return Field(string(props.get("name")), kind.lower(), value, props.get("rules"))
 
 
@@ -63,7 +78,12 @@ def fields_in(value: Any, runtime: Runtime) -> Iterator[Field]:
         ):
             return
         if value.type in INPUTS:
-            yield _field(value.type, value.props)
+            try:
+                field = _field(value.type, value.props)
+            except (TypeError, ValueError, OverflowError):
+                # Drawing the widget reports invalid props at its component boundary.
+                return
+            yield field
         else:
             yield from fields_in(value.props, runtime)
     elif isinstance(value, Mapping):
@@ -210,7 +230,7 @@ def _input(context: ComponentContext, props: Props) -> None:
 def _checks(context, props, kind, label, value, changed, help_text):
     st.markdown(f"**{label}**")
     values = dict(value) if isinstance(value, dict) else {}
-    options = list(_options(props))
+    options = list(_options(kind, props))
     defaults = {item["name"]: bool(item.get("defaultChecked")) for item in options}
     values = {**defaults, **values}
     fn = st.toggle if kind == "SwitchGroup" else st.checkbox
@@ -230,7 +250,7 @@ def _checks(context, props, kind, label, value, changed, help_text):
 def _selection(context, props, kind, label, value, changed, help_text):
     options = {
         item["value"]: item.get("label") or item.get("title") or item["value"]
-        for item in _options(props)
+        for item in _options(kind, props)
     }
     kwargs = {"options": list(options), "format_func": options.__getitem__, "help": help_text}
     if kind in {"Chips", "OptionCards"} and props.get("type") == "multiple":

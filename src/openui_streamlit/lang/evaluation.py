@@ -18,7 +18,7 @@ from .model import (
     Element,
     OpenUIError,
 )
-from .parser import each_variable, path_at, value_matches
+from .parser import each_variable, path_at, references, value_matches
 from .schema import ACTIONS, BUILTINS, LibrarySpec, Parameter, Schema, Signature, alternatives
 from .syntax import (
     Access,
@@ -51,9 +51,6 @@ class Context:
 
     def child(self, name: str | int) -> Context:
         return replace(self, path=path_at(self.path, name))
-
-    def defer(self, expr: Expr) -> Deferred:
-        return Deferred(expr, self.statement_id, dict(self.locals), self.stack)
 
 
 class Evaluator:
@@ -114,6 +111,22 @@ class Evaluator:
 
     def deferred(self, value: Deferred) -> Any:
         return self.value(value.expr, Context(value.statement_id, value.locals, value.stack))
+
+    def _defer(self, expr: Expr, ctx: Context) -> Deferred:
+        # Capture plain declarations for the tree serializer. Dispatch still
+        # evaluates the expression against the runtime's current program.
+        scope = frozenset(ctx.locals)
+        definitions: dict[str, Expr] = {}
+        pending = list(references(expr, scope))
+        while pending:
+            name = pending.pop()
+            if name.startswith("$") or name in definitions:
+                continue
+            statement = self.statements.get(name)
+            if statement is not None and statement.kind is Kind.VALUE:
+                definitions[name] = statement.value
+                pending.extend(references(statement.value, scope))
+        return Deferred(expr, ctx.statement_id, dict(ctx.locals), ctx.stack, definitions)
 
     def _eval(self, expr: Expr, ctx: Context) -> Any:
         if isinstance(expr, Literal):
@@ -211,7 +224,7 @@ class Evaluator:
             if key in signature.bindable and (
                 (isinstance(prop, Ref) and prop.name.startswith("$")) or isinstance(prop, Assign)
             ):
-                setter = prop_ctx.defer(prop.value) if isinstance(prop, Assign) else None
+                setter = self._defer(prop.value, prop_ctx) if isinstance(prop, Assign) else None
                 props[key] = Binding(prop.name, setter)
                 continue
             value = MISSING
@@ -320,7 +333,7 @@ class Evaluator:
             if name == "Set":
                 if len(args) < 2:
                     return None
-                return Action((ActionStep(name, (*names, ctx.defer(args[1]))),))
+                return Action((ActionStep(name, (*names, self._defer(args[1], ctx))),))
             return Action((ActionStep(name, names),))
         values = tuple(_null(self.value(arg, ctx)) for arg in args[:2])
         if not values:

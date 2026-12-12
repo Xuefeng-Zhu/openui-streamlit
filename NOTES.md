@@ -48,8 +48,9 @@ signatures from the OpenUI TypeScript library export at
 - Keyed form fields show inline errors for the nine OpenUI validation rules.
   Primary submit actions are enabled when the form is valid. The runtime handles
   `@Set`, `@Reset`, and `@Run`. `@ToAssistant` and custom events reach
-  `on_action`. `@OpenUrl` uses an HTTP(S) link button. An action plan can surface
-  a link after its preceding steps run.
+  `on_action`. `@OpenUrl` dispatches to the host and opens an HTTP(S) link.
+  Streamlit 1.40 dispatches from a button and then offers a native link. An
+  action plan can surface a link after its preceding steps run.
 - `chat` retains each turn's runtime and renders the transcript with native chat
   messages and input. `@ToAssistant` adds a user turn with the form snapshot and
   action context. Retry reuses the failed request's conversation prefix. Edits
@@ -110,14 +111,16 @@ signatures from the OpenUI TypeScript library export at
 | Fixture directory matches the adjacent OpenUI checkout byte for byte | 1 / 1 |
 | Phase 2 tests | 19 / 19 |
 | Additional Phase 3 tests | 9 / 9 |
-| Total pytest | 121 / 121 |
+| Additional Phase 4–7 tests | 35 / 35 |
+| Total pytest | 156 / 156 |
 
 The additional AppTest cases cover progressive text, disabled previews, final
 batch equivalence, form validation, stable keys, state reset, range sliders,
 query retry and refresh, and charts and tables. All 84 bundled component
 signatures have a registered renderer. AppTest checks the native link and its
-URL in the two fixtures with `@OpenUrl`. The headless cases verify the full
-event payload and ordering. The fixture MIT notice is in `tests/fixtures/LICENSE`.
+URL in the two fixtures with `@OpenUrl` and verifies dispatch on the legacy
+path. The headless cases verify the full event payload and ordering. Chromium
+opens the target and observes exactly one host event on both Streamlit versions. The fixture MIT notice is in `tests/fixtures/LICENSE`.
 
 Phase 2 covers the live chat and its retries with an in-process `httpx` SSE
 transport. AppTest checks the edit flow, parser recovery, debug output,
@@ -153,5 +156,4 @@ retained rerun. [Browser probe](scripts/check_navigation.py) · [Gap review and 
   to charts. The browser's selected theme is available to Python on Streamlit
   versions that expose `st.context.theme`.
 - MCP callers provide their own client through the documented tool-provider
-  protocol. Option cards use native selection widgets. On older Streamlit
-  versions a standalone URL button opens the link directly in the browser.
+  protocol. Option cards use native selection widgets.

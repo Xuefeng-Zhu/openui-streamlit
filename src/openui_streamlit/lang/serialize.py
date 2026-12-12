@@ -8,6 +8,7 @@ from collections.abc import Mapping
 from typing import Any
 
 from .model import Action, Binding, Component, Deferred, Discard, Element
+from .parser import each_variable
 from .schema import LibrarySpec
 from .syntax import (
     Access,
@@ -24,6 +25,7 @@ from .syntax import (
 )
 
 _NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\Z")
+_ITERATOR = object()
 
 
 def serialize(
@@ -54,10 +56,10 @@ def serialize(
         if isinstance(item, Binding):
             if item.setter is not None:
                 scope = {name: val for name, val in item.setter.locals.items() if name != "$value"}
-                return f"{item.name} = {expression(item.setter.expr, scope)}"
+                return f"{item.name} = {deferred(item.setter, scope)}"
             return item.name
         if isinstance(item, Deferred):
-            return expression(item.expr, item.locals)
+            return deferred(item, item.locals)
         if isinstance(item, Action):
             calls = []
             for step in item.steps:
@@ -75,19 +77,48 @@ def serialize(
             return "null"
         return json.dumps(item, ensure_ascii=True, allow_nan=False)
 
-    def expression(expr: Expr, locals_: Mapping[str, Any]) -> str:
+    def deferred(item: Deferred, locals_: Mapping[str, Any]) -> str:
+        return expression(item.expr, locals_, item.definitions, frozenset(item.stack))
+
+    def expression(
+        expr: Expr,
+        locals_: Mapping[str, Any],
+        definitions: Mapping[str, Expr],
+        active: frozenset[str],
+    ) -> str:
         def render(part: Expr) -> str:
-            return expression(part, locals_)
+            return expression(part, locals_, definitions, active)
 
         if isinstance(expr, Literal):
             return value(expr.value)
         if isinstance(expr, Ref):
-            return value(locals_[expr.name]) if expr.name in locals_ else expr.name
+            name = expr.name
+            if name in locals_:
+                local = locals_[name]
+                return name if local is _ITERATOR else value(local)
+            if name in definitions and name not in active:
+                return expression(definitions[name], locals_, definitions, active | {name})
+            return name
         if isinstance(expr, Array):
             return f"[{', '.join(map(render, expr.items))}]"
         if isinstance(expr, Object):
             return "{" + ", ".join(f"{key_text(key)}: {render(v)}" for key, v in expr.items) + "}"
         if isinstance(expr, Call):
+            if (
+                expr.function
+                and expr.name == "Each"
+                and len(expr.args) >= 3
+                and (iterator := each_variable(expr.args[1]))
+            ):
+                source, variable, template, *extra = expr.args
+                scope = {**locals_, iterator: _ITERATOR}
+                args = [
+                    render(source),
+                    iterator if isinstance(variable, Ref) else render(variable),
+                    expression(template, scope, definitions, active),
+                    *map(render, extra),
+                ]
+                return f"@Each({', '.join(args)})"
             prefix = "@" if expr.function else ""
             return f"{prefix}{expr.name}({', '.join(map(render, expr.args))})"
         if isinstance(expr, Component):

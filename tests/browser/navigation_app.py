@@ -4,6 +4,7 @@ from openui_streamlit import render, stream
 
 st.session_state.setdefault("late", False)
 st.session_state.runs = st.session_state.get("runs", 0) + 1
+events = st.session_state.setdefault("navigation_events", [])
 
 
 def resolve():
@@ -32,14 +33,19 @@ intro = TextContent("Late sibling")
 lateTab = TabItem("late", "Late tab", [TextContent("Late panel")])
 lateAccordion = AccordionItem("late", "Late details", [TextContent("New details")])
 """
+options = {"key": "navigation", "on_action": events.append}
 if st.session_state.late and not st.session_state.get("restreamed"):
-    runtime = stream(source.splitlines(keepends=True), key="navigation")
+    runtime = stream(source.splitlines(keepends=True), **options)
     st.session_state.restreamed = True
 else:
-    runtime = render(source, key="navigation")
+    runtime = render(source, **options)
 values = runtime.form_values().get("items", {}).get("items")
 if values:
     st.text(f"Saved item: {values[0]['values'][0]}")
+urls = [event["params"]["url"] for event in events if event["type"] == "open_url"]
+st.caption(f"Guide events: {len(urls)}")
+for url in urls:
+    st.text(url)
 st.caption(f"Dialog state {'open' if runtime.state['$dialogOpen'] else 'closed'}")
 st.caption(f"Navigation run {st.session_state.runs}")
 

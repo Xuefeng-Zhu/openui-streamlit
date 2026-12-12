@@ -190,22 +190,27 @@ def _string(source: str, start: int) -> tuple[Token, bool]:
     index = start + 1
     value: list[str] = []
     closed = False
+    dangling_escape = False
     while index < len(source):
         char = source[index]
         index += 1
         if char == quote:
             closed = True
             break
-        if char == "\\" and index < len(source):
-            char = source[index]
-            index += 1
-            char = _ESCAPES.get(char, char)
+        if char == "\\":
+            if index == len(source):
+                dangling_escape = True
+            else:
+                char = source[index]
+                index += 1
+                char = _ESCAPES.get(char, char)
         if quote == "'":
             value.append(char)
     if quote == '"':
         raw = source[start:index]
+        suffix = "" if closed else '\\"' if dangling_escape else '"'
         try:
-            decoded = json.loads(raw if closed else raw + '"')
+            decoded = json.loads(raw + suffix)
         except json.JSONDecodeError:
             decoded = raw[1:].removesuffix('"')
     else:

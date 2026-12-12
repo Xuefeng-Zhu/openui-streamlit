@@ -1,5 +1,6 @@
 """Run the upstream OpenUI Lang 1.0 program and interaction fixtures."""
 
+import asyncio
 import json
 from pathlib import Path
 
@@ -94,6 +95,41 @@ def test_level_one(case, library):
         serialized = lang.serialize(frame.root, library)
         runtime = lang.Runtime(library, functions=functions())
         assert runtime.load(lang.parse(serialized, library)).summary()["root"] == expected["root"]
+
+
+def test_serialization_preserves_plain_values_read_by_deferred_actions():
+    library = library_spec()
+    original = lang.Runtime(library)
+    frame = original.load('n = 4\n$x = 0\nroot = Button("Set", @Set($x, n + 1))')
+    restored = lang.Runtime(library)
+    restored.load(lang.serialize(frame.root, library, state=frame.state))
+
+    for runtime in (original, restored):
+        action = runtime.frame.root.props["action"]
+        assert asyncio.run(runtime.dispatch(action))
+        assert runtime.state["$x"] == 5
+
+
+def test_serialized_deferred_actions_keep_state_live_and_respect_iterator_scope():
+    library = library_spec()
+    original = lang.Runtime(library)
+    frame = original.load("""
+n = 4
+$offset = 0
+$x = 0
+offset = n + $offset
+root = Stack(@Each([3, 5], "item", Button("Set",
+    @Set($x, offset + item + @Sum(@Each([2, 4], n, n))))))
+""")
+    restored = lang.Runtime(library)
+    restored.load(lang.serialize(frame.root, library, state=frame.state))
+
+    for runtime in (original, restored):
+        runtime.set_state("$offset", 1)
+        children = runtime.frame.root.props["children"]
+        for button, expected in zip(children, (14, 16), strict=True):
+            assert asyncio.run(runtime.dispatch(button.props["action"]))
+            assert runtime.state["$x"] == expected
 
 
 @pytest.mark.parametrize("case", INTERACTIONS, ids=case_id)

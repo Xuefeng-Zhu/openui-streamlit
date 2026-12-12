@@ -51,6 +51,31 @@ def test_double_quoted_escapes_preserve_raw_text_until_valid(tail, rest, preview
     assert runtime.load(program).root.props["text"] == final
 
 
+def test_stream_keeps_decoded_escapes_at_every_split_around_an_unfinished_escape():
+    library = library_spec()
+    opening = 'root = TextContent("Start'
+    parts = [
+        ("\\", "Start\\"),
+        ("n", "Start\n"),
+        ("\\", "Start\n\\"),
+        ('"', 'Start\n"'),
+        ("End", 'Start\n"End'),
+        ("\\", 'Start\n"End\\'),
+        ("\\", 'Start\n"End\\'),
+    ]
+    source = opening + "".join(delta for delta, _ in parts) + '")'
+    final = parse(source, library)
+    prefix = opening
+    for delta, expected in parts:
+        prefix += delta
+        parser = StreamingParser(library)
+        runtime = Runtime(library)
+        assert runtime.load(parser.push(prefix)).root.props["text"] == expected
+        parser.push(source[len(prefix) :])
+        assert parser.end() == final
+    assert Runtime(library).load(source).root.props["text"] == 'Start\n"End\\'
+
+
 def test_diagnostics_and_debug_keep_the_valid_streamlit_tree_visible():
     app = AppTest.from_string(
         """
