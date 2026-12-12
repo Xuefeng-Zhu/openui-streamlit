@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING, Any, TypeVar
 from .lang import LibrarySpec
 from .lang.evaluation import Function
 from .lang.model import Element
-from .lang.schema import Schema, Signature, ref_name, validate_name
+from .lang.schema import Schema, Signature, ref_name, validate_name, validate_schema
 
 if TYPE_CHECKING:
     from ._render import ComponentContext
@@ -91,6 +91,7 @@ class Library:
         group: str = "Other",
     ) -> Callable[[_Factory], _Factory]:
         """Decorate a native component renderer. Parameter schema order defines argument order."""
+        validate_schema(params, name, parameters=True)
         schema = Signature.from_schema(
             deepcopy(dict(params)),
             signature=signature,
@@ -126,6 +127,8 @@ class Library:
             raise TypeError("Pass either props or schema to Library.register().")
         if schema is None:
             props = props if props is not None else {}
+            if not isinstance(props, Mapping):
+                raise ValueError(f"{name}: expected a property mapping")
             schema = (
                 props
                 if props.get("type") == "object"
@@ -150,6 +153,9 @@ class Library:
         description: str = "",
     ) -> Callable[[_Function], _Function]:
         """Decorate a synchronous @function that accepts a dict of named arguments."""
+        if returns is not None:
+            validate_schema(returns, f"{name}.returns")
+        validate_schema(params, name, parameters=True)
         schema = Signature.from_schema(
             deepcopy(dict(params)),
             returns=deepcopy(dict(returns)) if returns is not None else None,
@@ -173,6 +179,7 @@ class Library:
         description: str = "",
     ) -> None:
         """Declare an action that dispatches a named event to the Streamlit host."""
+        validate_schema(params, name, parameters=True)
         self._register(
             name,
             self._actions,
@@ -242,6 +249,8 @@ def _schema_type(schema: Mapping[str, Any]) -> str:
         return " | ".join(map(_schema_type, choices))
     if "enum" in schema:
         return " | ".join(json.dumps(value, ensure_ascii=False) for value in schema["enum"])
+    if isinstance(schema.get("type"), list):
+        return " | ".join(_schema_type({**schema, "type": kind}) for kind in schema["type"])
     if schema.get("type") == "object":
         required = schema.get("required", ())
         fields = [

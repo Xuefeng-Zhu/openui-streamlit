@@ -7,6 +7,7 @@ import inspect
 import json
 from collections import Counter, deque
 from collections.abc import AsyncIterable, Callable, Iterable, Iterator, Mapping
+from contextlib import nullcontext
 from contextvars import copy_context
 from dataclasses import asdict, dataclass, field, replace
 from functools import lru_cache
@@ -90,6 +91,7 @@ class _View:
     preview: int = 0
     reported: tuple[Issue, ...] = ()
     reported_list: tuple[Issue, ...] = ()
+    setup_error: OpenUIError | None = None
     requested_source: str | None = None
     navigation: dict[str, Any] = field(default_factory=dict)
     trace: deque[_Preview] = field(default_factory=lambda: deque(maxlen=32))
@@ -208,7 +210,8 @@ class ComponentContext:
             st.error(message, icon="❌")
 
     def _draw_custom(self, factory: Callable, node: Element) -> None:
-        path = self._path
+        # A replacement root may have a different component or statement identity.
+        path = () if len(self._path) == 1 else self._path
         self._drawn_custom.add(path)
         children: dict[Path, NativeOutput] = {}
 
@@ -326,10 +329,23 @@ def _view(
         if tools is not None:
             supplied.set_tool_provider(PythonTools(tools))
     else:
-        spec = library.spec if isinstance(library, Library) else library or _default_library()
+        try:
+            spec = library.spec if isinstance(library, Library) else library or _default_library()
+        except Exception as exc:
+            resource = "openui-library.json" if library is None else "Library.spec"
+            message = f"{resource}: {type(exc).__name__}: {exc}"
+            issue = OpenUIError("runtime", "library-error", message, path=resource)
+            if view is None or view.setup_error != issue:
+                view = _View(namespace, Runtime(LibrarySpec({}, {}, {}, {})), setup_error=issue)
+                view.runtime.load(Program({}, None, errors=(issue,)), source="")
+                st.session_state[namespace] = view
+            return view
         functions = library.functions if isinstance(library, Library) else None
-        if view is None or view.runtime.library != spec:
+        if view is None or view.setup_error or view.runtime.library != spec:
+            previous = view
             view = _View(namespace, Runtime(spec, functions=functions))
+            if previous and previous.setup_error:
+                view.reported_list = previous.reported_list
         else:
             view.runtime.set_functions(functions)
         view.runtime.set_tool_provider(PythonTools(tools))
@@ -344,11 +360,20 @@ def _draw(
         context._view.preview += 1
     errors: list[OpenUIError] = []
     drawn_custom: set[Path] = set()
-    with slot.container():
+    # Keep a built-in root available if a custom replacement fails on the next run.
+    factories = context._library.factories if isinstance(context._library, Library) else {}
+    capture = bool(factories) and frame.root is not None and frame.root.type not in factories
+    staging = stage_messages() if capture else nullcontext()
+    with staging as stage, slot.container():
         fields = tuple(fields_in(frame.root, context.runtime))
         replace(
             context, disabled=preview, fields=fields, _errors=errors, _drawn_custom=drawn_custom
         ).children(frame.root, slot="root")
+    if stage is not None:
+        if not errors:
+            context._view.native_output[()] = stage.snapshot()
+        drawn_custom.add(())
+        stage.publish()
     if not preview:
         output = context._view.native_output
         for path in output.keys() - drawn_custom:
@@ -659,7 +684,11 @@ def render(
     """Render a program and return its runtime. Notify hosts when final-frame issues change."""
     supplied = source_or_runtime if isinstance(source_or_runtime, Runtime) else None
     view = _view(key, library, tools, supplied)
-    if isinstance(source_or_runtime, str) and view.requested_source != source_or_runtime:
+    if (
+        not view.setup_error
+        and isinstance(source_or_runtime, str)
+        and view.requested_source != source_or_runtime
+    ):
         if view.runtime.frame is None or view.runtime.source != source_or_runtime:
             view.links.clear()
             view.pending.clear()
@@ -685,8 +714,11 @@ def stream(
     """Render deltas and return the final runtime, or raise StreamError on interruption."""
     view = _view(key, library, tools, None)
     runtime = view.runtime
-    parser = StreamingParser(runtime.library)
     context = ComponentContext(view, library, on_action, (), resolve_theme(theme))
+    if view.setup_error:
+        _finish(st.empty(), context, on_error=on_error, on_errors=on_errors, debug=debug)
+        return runtime
+    parser = StreamingParser(runtime.library)
     preview = replace(view, runtime=runtime.preview(), native_output=view.native_output.copy())
     preview_context = replace(context, _view=preview)
     body = st.empty()

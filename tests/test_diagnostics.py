@@ -218,3 +218,85 @@ render(
     assert app.markdown[0].value == "Recovered"
     assert app.session_state.issue_lists == [current, ()]
     assert app.session_state.issues == list(current)
+
+
+@pytest.mark.parametrize("entry", ["render", "stream"])
+def test_library_setup_failure_reports_resource_and_recovers(monkeypatch, entry):
+    from openui_streamlit import _render
+
+    def missing_library():
+        raise FileNotFoundError("missing bundled schema")
+
+    app = AppTest.from_string(r"""
+import streamlit as st
+from openui_streamlit import render, stream
+
+source = 'root = TextContent("Hello")'
+options = dict(key="setup", on_error=st.session_state.issues.append,
+               on_errors=st.session_state.changes.append)
+if st.session_state.entry == "stream":
+    runtime = stream([source], **options)
+else:
+    runtime = render(source, **options)
+st.session_state.frame = runtime.frame
+""")
+    app.session_state.entry = entry
+    app.session_state.issues = []
+    app.session_state.changes = []
+    with monkeypatch.context() as patch:
+        patch.setattr(_render, "_default_library", missing_library)
+        app.run()
+        assert not app.exception
+        frame = app.session_state.frame
+        assert frame.program.final
+        (issue,) = frame.errors
+        assert issue.code == "library-error"
+        assert "openui-library.json" in issue.message
+        assert "missing bundled schema" in issue.message
+        assert app.error[0].value == issue.message
+        app.run()
+        assert app.session_state.issues == [issue]
+        assert app.session_state.changes == [(issue,)]
+
+    app.run()
+    assert not app.exception and not app.error
+    assert app.markdown[0].value == "Hello"
+    assert app.session_state.frame.errors == ()
+    assert app.session_state.changes == [(issue,), ()]
+
+
+def test_failed_custom_root_replacement_keeps_previous_tree_until_repair():
+    app = AppTest.from_string(r"""
+import streamlit as st
+from openui_streamlit import Library, render
+
+def draw(ctx, props, children):
+    ctx.container.markdown(props["item"] + " x" + str(props["quantity"]))
+    if props["item"] == "broken":
+        raise ValueError("out of stock")
+
+library = Library()
+library.register("InventorySlot", {
+    "item": {"type": "string"},
+    "quantity": {"type": "integer", "default": 1},
+}, render=draw)
+render(st.session_state.source, key="replace", library=library,
+       on_errors=st.session_state.changes.append)
+""")
+    app.session_state.changes = []
+    app.session_state.source = 'root = Stack([TextContent("Before"), TextContent("Sibling")])'
+    app.run()
+    assert not app.exception and not app.error
+    app.session_state.source = 'root = InventorySlot("broken")'
+    for _ in range(2):
+        app.run()
+        assert not app.exception
+        assert [item.value for item in app.markdown] == ["Before", "Sibling"]
+        assert "out of stock" in app.error[0].value
+    ((issue,),) = app.session_state.changes
+    assert issue.code == "render-error"
+    app.session_state.source = 'root = InventorySlot("Kit")'
+    app.run()
+    assert not app.exception and not app.error
+    assert app.markdown[0].value == "Kit x1"
+    assert app.session_state.changes == [(issue,), ()]

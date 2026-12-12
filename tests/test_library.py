@@ -1,5 +1,6 @@
 from pathlib import Path
 
+import pytest
 from streamlit.testing.v1 import AppTest
 
 from openui_streamlit import Library, prompt
@@ -95,3 +96,51 @@ st.session_state.runtime = render(
     assert runtime.state == {"$note": "Draft note"}
     assert app.text_input[0].value == "Draft note"
     assert calls == ["report"]
+
+
+@pytest.mark.parametrize(
+    ("schema", "reason"),
+    [
+        ({"type": "string"}, "object"),
+        ({"type": "object", "properties": []}, "properties"),
+        ({"type": "object", "required": "item"}, "required"),
+        ({"type": "object", "required": ["missing"]}, "missing"),
+        ({"type": "object", "properties": {"item": None}}, "item"),
+        ({"type": "object", "properties": {"item": {"type": "imaginary"}}}, "item.*imaginary"),
+    ],
+)
+def test_invalid_registration_identifies_schema_and_leaves_name_available(schema, reason):
+    library = Library()
+
+    def draw(ctx, props, children):
+        pass
+
+    with pytest.raises(ValueError, match=f"Inventory.*{reason}"):
+        library.register("Inventory", schema=schema, render=draw)
+    assert "Inventory" not in library.factories
+    assert "Inventory" not in library.spec.components
+    library.register(
+        "Inventory",
+        {"item": {"type": "string"}, "quantity": {"type": "integer", "default": 1}},
+        render=draw,
+    )
+    assert "Inventory(item: string, quantity?: number)" in prompt(library=library)
+    with pytest.raises(ValueError, match="Inventory"):
+        library.action("Inventory", params={"type": "object"})
+
+
+@pytest.mark.parametrize("name", ["inventorySlot", "_Inventory", "Stack", "Query"])
+def test_invalid_or_reserved_extension_name(name):
+    with pytest.raises(ValueError, match=name):
+        Library().register(name, render=lambda ctx, props, children: None)
+
+
+def test_extension_schemas_check_nested_types_and_function_results():
+    library = Library()
+    props = {"items": {"type": "array", "items": {"anyOf": [{"type": "imaginary"}]}}}
+    with pytest.raises(ValueError, match="Inventory.*items.*anyOf.*imaginary"):
+        library.register("Inventory", props, render=lambda ctx, props, children: None)
+    with pytest.raises(ValueError, match="Restock.*items.*imaginary"):
+        library.action("Restock", params={"type": "object", "properties": props})
+    with pytest.raises(ValueError, match="CountItems.*returns.*imaginary"):
+        library.function("CountItems", params={"type": "object"}, returns={"type": "imaginary"})

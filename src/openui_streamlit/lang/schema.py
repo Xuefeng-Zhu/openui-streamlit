@@ -18,6 +18,52 @@ ACTIONS = frozenset("Set Reset Run ToAssistant OpenUrl".split())
 RESERVED = BUILTINS | ACTIONS | {"Action", "Query", "Mutation", "true", "false", "null"}
 _IDENTIFIER = re.compile(r"[A-Z][A-Za-z0-9_]*\Z")
 _BINDING = re.compile(r"\b([A-Za-z_][\w]*)\??\s*:\s*\$binding<")
+_TYPES = frozenset({"array", "boolean", "integer", "null", "number", "object", "string"})
+
+
+def validate_schema(schema: Schema, path: str, *, parameters: bool = False) -> None:
+    """Validate the schema shapes consumed by extension signatures and the evaluator."""
+    if not isinstance(schema, Mapping):
+        raise ValueError(f"{path}: expected a schema mapping")
+    if parameters and schema.get("type") != "object":
+        raise ValueError(f"{path}: expected an object parameter schema")
+    if "type" in schema:
+        kind = schema["type"]
+        types = kind if isinstance(kind, list) else [kind]
+        if not types or any(not isinstance(t, str) or t not in _TYPES for t in types):
+            raise ValueError(f"{path}: invalid schema type {kind!r}")
+    properties = schema.get("properties", {})
+    if not isinstance(properties, Mapping):
+        raise ValueError(f"{path}.properties: expected a mapping")
+    for name, prop in properties.items():
+        if not isinstance(name, str) or not name:
+            raise ValueError(f"{path}: invalid property name {name!r}")
+        validate_schema(prop, f"{path}.{name}")
+    required = schema.get("required", [])
+    if not isinstance(required, list) or not all(isinstance(key, str) for key in required):
+        raise ValueError(f"{path}.required: expected a list of property names")
+    if len(set(required)) != len(required):
+        raise ValueError(f"{path}.required: duplicate property names")
+    if parameters:
+        for key in required:
+            if key not in properties:
+                raise ValueError(f"{path}.{key}: required parameter has no schema")
+    if "enum" in schema and (not isinstance(schema["enum"], list) or not schema["enum"]):
+        raise ValueError(f"{path}.enum: expected a nonempty list")
+    if "items" in schema:
+        validate_schema(schema["items"], f"{path}.items")
+    additional = schema.get("additionalProperties", True)
+    if not isinstance(additional, bool):
+        validate_schema(additional, f"{path}.additionalProperties")
+    for key in ("anyOf", "oneOf"):
+        if key in schema:
+            options = schema[key]
+            if not isinstance(options, list) or not options:
+                raise ValueError(f"{path}.{key}: expected a nonempty list of schemas")
+            for index, option in enumerate(options):
+                validate_schema(option, f"{path}.{key}[{index}]")
+    if "$ref" in schema and not isinstance(schema["$ref"], str):
+        raise ValueError(f"{path}.$ref: expected a string")
 
 
 def validate_name(name: str) -> None:
