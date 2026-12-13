@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from bisect import bisect_right
 from collections.abc import Iterable, Iterator, Mapping
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from typing import Any
 
 from .model import Action, Component, Discard, Element, OpenUIError, Program
@@ -90,8 +90,18 @@ def references(expr: Expr, locals_: frozenset[str] = frozenset()) -> Iterator[st
             yield from references(child, locals_)
 
 
+@dataclass(frozen=True)
+class _StatementInfo:
+    syntax: Statement
+    compiled: Statement
+    references: tuple[str, ...]
+    errors: tuple[OpenUIError, ...]
+
+
 def _reachable(
-    statements: Mapping[str, Statement], roots: Iterable[str]
+    statements: Mapping[str, Statement],
+    roots: Iterable[str],
+    info: Mapping[str, _StatementInfo] | None = None,
 ) -> tuple[set[str], tuple[str, ...]]:
     reached: set[str] = set()
     unresolved: dict[str, None] = {}
@@ -110,9 +120,10 @@ def _reachable(
             reached.add(name)
             todo.append((name, True))
             # References to tool results are resolved by the data lifecycle, not as value cycles.
+            refs = info[name].references if info else references(statements[name].value)
             children = [
                 ref
-                for ref in references(statements[name].value)
+                for ref in refs
                 if not ref.startswith("$")
                 and not (ref in statements and statements[ref].kind in (Kind.QUERY, Kind.MUTATION))
             ]
@@ -121,7 +132,7 @@ def _reachable(
 
 
 def _query_reads(
-    tool: Call, statements: Mapping[str, Statement]
+    tool: Call, info: Mapping[str, _StatementInfo]
 ) -> tuple[frozenset[str], frozenset[str]]:
     pending = [name for arg in tool.args[:2] for name in references(arg)]
     seen: set[str] = set()
@@ -132,13 +143,13 @@ def _query_reads(
         if name in seen:
             continue
         seen.add(name)
-        statement = statements.get(name)
+        statement = info.get(name)
         if name.startswith("$"):
             state.add(name)
-        elif statement and statement.kind == Kind.QUERY:
+        elif statement and statement.syntax.kind == Kind.QUERY:
             query.add(name)
-        elif statement and statement.kind == Kind.VALUE:
-            pending.extend(references(statement.value))
+        elif statement and statement.syntax.kind == Kind.VALUE:
+            pending.extend(statement.references)
     return frozenset(query), frozenset(state)
 
 
@@ -389,6 +400,15 @@ class _Compiler:
             path = path_at("", parameter.name)
             schema = parameter.schema
             arg = args[index] if index < len(args) else None
+            # Unknown functions evaluate to null in data, but an explicit
+            # failed action must not enable the button's default event.
+            if (
+                isinstance(arg, Literal)
+                and arg.value is None
+                and isinstance(call.args[index], Call)
+                and self.library.slot(schema) == "action"
+            ):
+                arg = Call("Action", ())
             if arg is None or isinstance(arg, Literal) and arg.value is None:
                 if parameter.required:
                     self.report(
@@ -510,6 +530,7 @@ def _program(
     has_text: bool,
     diagnostics: tuple[ParseDiagnostic, ...],
     open_state: tuple[str, str] | None,
+    info: dict[str, _StatementInfo],
 ) -> Program:
     entry = (
         "root"
@@ -526,8 +547,19 @@ def _program(
             None,
         )
     )
+    # Stable syntax objects survive pushes. Reuse only statement-local work,
+    # since new definitions can change reachability and query dependencies.
+    for removed in info.keys() - statements.keys():
+        del info[removed]
+    for name, statement in statements.items():
+        if name not in info or info[name].syntax is not statement:
+            issues: list[OpenUIError] = []
+            compiled_statement = _Compiler(library, final, issues).compile(statement)
+            info[name] = _StatementInfo(
+                statement, compiled_statement, tuple(references(statement.value)), tuple(issues)
+            )
     reached, unresolved = _reachable(
-        statements, ([entry] if entry else []) + _non_values(statements)
+        statements, ([entry] if entry else []) + _non_values(statements), info
     )
     orphans = tuple(name for name in statements if name not in reached) if entry else ()
     state_names: dict[str, None] = {}
@@ -538,24 +570,21 @@ def _program(
             state_names[name] = None
         state_names.update(
             (ref, None)
-            for ref in references(statement.value)
+            for ref in info[name].references
             if ref.startswith("$") and (name, ref) != open_state
         )
         if statement.kind == Kind.QUERY and isinstance(statement.value, Call):
-            query_deps[name], state_reads[name] = _query_reads(statement.value, statements)
+            query_deps[name], state_reads[name] = _query_reads(statement.value, info)
 
     errors: list[OpenUIError] = []
     cyclic_queries: set[str] = set()
     for group in _cycle_groups(query_deps):
         cyclic_queries.update(group)
         errors.append(OpenUIError("parser", "query-cycle", ", ".join(group), group[0], "Query"))
-    compiler = _Compiler(library, final, errors)
-    compiled: dict[str, Statement] = {}
-    for name, statement in statements.items():
+    compiled = {name: info[name].compiled for name in statements}
+    for name in statements:
         if name in reached:
-            compiled[name] = compiler.compile(statement)
-        else:
-            compiled[name] = _Compiler(library, final, []).compile(statement)
+            errors.extend(info[name].errors)
     if final and not statements and has_text:
         errors.append(OpenUIError("parser", "parse-failed", "No statements in the response"))
     elif final and entry is None:
@@ -595,6 +624,7 @@ class StreamingParser:
         self._prefix = ""
         self._statements: dict[str, Statement] = {}
         self._rejected: list[Rejection] = []
+        self._info: dict[str, _StatementInfo] = {}
         self._finished: Program | None = None
 
     @property
@@ -608,6 +638,7 @@ class StreamingParser:
             self._source = self._prefix = ""
             self._statements.clear()
             self._rejected.clear()
+            self._info.clear()
         self._source += chunk
         try:
             source = prepare(self._source, final=final)
@@ -615,10 +646,17 @@ class StreamingParser:
             suffix = source[offset:]
             # A comment or marker can disappear during preparation, exposing a
             # ternary continuation just after what looked like a stable prefix.
-            if not source.startswith(self._prefix) or (offset and suffix.lstrip().startswith("?")):
+            # A fence can also temporarily hide the entire suffix, making a
+            # previous rejection provisional again.
+            if (
+                not source.startswith(self._prefix)
+                or (offset and suffix.lstrip().startswith("?"))
+                or (self._rejected and not suffix.strip())
+            ):
                 self._prefix = ""
                 self._statements.clear()
                 self._rejected.clear()
+                self._info.clear()
                 offset, suffix = 0, source
             frame = scan(suffix, self._unprefixed, final=final)
             self._prefix = source[: offset + frame.consumed]
@@ -643,6 +681,8 @@ class StreamingParser:
                 has_text=bool(source.strip()),
                 diagnostics=self._diagnostics(rejected),
                 open_state=open_state,
+                # Final validation applies stricter schema rules.
+                info={} if final else self._info,
             )
         except RecursionError:
             result = Program(

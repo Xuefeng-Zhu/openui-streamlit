@@ -1,6 +1,7 @@
 from streamlit.testing.v1 import AppTest
 
 from openui_streamlit import Runtime, library_spec
+from openui_streamlit.lang import StreamingParser, parse
 
 SOURCE = """root = Stack([heading, form, TextContent(summary), TextContent($region)])
 heading = TextContent("Original report")
@@ -145,3 +146,49 @@ else:
         assert calls == []
         app.run()
         assert not app.exception
+
+
+def test_patch_after_implicitly_closed_stream_retains_independent_tools_and_state():
+    runtime = Runtime(library_spec())
+    parser = StreamingParser(runtime.library)
+    parser.push("""root = Stack([a,b])
+$name = "initial"
+args = {name: $name}
+read = Query("read", args, {})
+save = Mutation("save", args)
+a = TextContent($name)
+b = TextContent("B""")
+    runtime.load(parser.end(), source=parser.source)
+    runtime.set_state("$name", "A")
+    frame = runtime.apply_patch('root = Stack([a,b,c])\nc = TextContent("C")')
+    assert not frame.errors and not runtime.diagnostics
+    assert [child.props["text"] for child in frame.root.props["children"]] == ["A", "B", "C"]
+    assert {"read", "save", "args"} <= frame.program.statements.keys()
+    assert frame.program.query_state_reads["read"] == {"$name"}
+
+
+def test_record_conditional_boundaries_in_either_order_and_after_edit():
+    record = 'r = false ? {v:"A"} : {v:"B"}'
+    root = "root = TextContent(r.v)"
+    for lines in ((record, root), (root, record)):
+        runtime = Runtime(library_spec())
+        source = "\n".join(lines)
+        parser = StreamingParser(runtime.library)
+        for chunk in (source, "\nfoo = 1"):
+            frame = runtime.load(parser.push(chunk))
+            assert frame.root.props["text"] == "B"
+        assert parser.end() == parse(parser.source, runtime.library)
+        assert runtime.load(parser.source).root.props["text"] == "B"
+        edited = runtime.apply_patch(record.replace("false", "true"))
+        assert edited.root.props["text"] == "A"
+        assert not runtime.diagnostics
+
+
+def test_raw_newline_preserves_json_escapes_across_chunks():
+    runtime = Runtime(library_spec())
+    parser = StreamingParser(runtime.library)
+    parser.push(r'root = TextContent("before\t' + "\n")
+    parser.push(r"\u00")
+    frame = runtime.load(parser.push('41")'))
+    assert frame.root.props["text"] == "before\t\nA"
+    assert runtime.load(parser.source).root.props["text"] == "before\t\nA"

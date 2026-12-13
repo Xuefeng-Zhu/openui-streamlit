@@ -154,3 +154,43 @@ def test_shared_query_failure_is_attributed_to_each_subscriber():
         ]
 
     asyncio.run(exercise())
+
+
+def test_failed_refresh_keeps_display_data_but_blocks_dependent_calls_until_retry():
+    async def exercise():
+        calls = []
+        fail = True
+
+        async def parent(args):
+            if args["id"] == 2 and fail:
+                raise ValueError("Unavailable")
+            return {"v": args["id"]}
+
+        async def child(args):
+            calls.append(args)
+            return str(args["v"])
+
+        runtime = Runtime(library_spec(), tools={"parent": parent, "child": child})
+        runtime.load("""
+root = TextContent(q)
+$id = 1
+$tag = "old"
+q = Query("child", {v: p.v, tag: $tag}, "waiting")
+p = Query("parent", {id: $id}, {v: 0})
+""")
+        runtime.start()
+        await runtime.wait_idle()
+        runtime.set_state("$id", 2)
+        await runtime.wait_idle()
+        assert runtime.tool_statuses()["p"] == "error"
+        runtime.set_state("$tag", "new")
+        await runtime.wait_idle()
+        assert calls == [{"v": 1, "tag": "old"}]
+        assert runtime.frame.root.props["text"] == "1"
+        fail = False
+        runtime.retry_query("p")
+        await runtime.wait_idle()
+        assert calls == [{"v": 1, "tag": "old"}, {"v": 2, "tag": "new"}]
+        assert runtime.frame.root.props["text"] == "2"
+
+    asyncio.run(exercise())

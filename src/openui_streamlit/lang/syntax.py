@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import Enum
 
 _NAME = r"[A-Za-z_][A-Za-z0-9_]*"
@@ -16,6 +16,7 @@ _NEXT_CHAR = re.compile(r"\s*(\S)")
 _NUMBER = re.compile(r"-?[0-9]+(?:\.[0-9]+)?(?:[eE][+-]?[0-9]*)?")
 _CLOSE = {"(": ")", "[": "]", "{": "}"}
 _VALUES = {"name", "state", "literal", "number", ")", "]"}
+_BRANCH_END = _VALUES | {"}"}
 _ESCAPES = {"n": "\n", "t": "\t", "\\": "\\", "'": "'"}
 
 
@@ -210,7 +211,7 @@ def _string(source: str, start: int) -> tuple[Token, bool]:
         raw = source[start:index]
         suffix = "" if closed else '\\"' if dangling_escape else '"'
         try:
-            decoded = json.loads(raw + suffix)
+            decoded = json.loads(raw + suffix, strict=False)
         except json.JSONDecodeError:
             decoded = raw[1:].removesuffix('"')
     else:
@@ -555,7 +556,7 @@ def scan(source: str, unprefixed: frozenset[str] = frozenset(), *, final: bool =
                 branches.append(False)
             elif kind == ":" and branches:
                 branches[-1] = True
-            elif kind in _VALUES:
+            elif kind in _BRANCH_END:
                 while branches and branches[-1]:
                     branches.pop()
         line.append(token)
@@ -573,6 +574,14 @@ def scan(source: str, unprefixed: frozenset[str] = frozenset(), *, final: bool =
             open_state = str(last.value)
     line.extend(Token(kind, kind, len(source), len(source)) for kind in reversed(brackets))
     tail = finish(len(source))
+    if final and tail and incomplete:
+        # Merges re-emit statement source. Materialize the same implicit closers
+        # used by the parser so the next statement starts outside this tail.
+        text = tail.source
+        if open_string:
+            last = tokens[-1]
+            text = source[line[0].start : last.start] + json.dumps(last.value)
+        tail = replace(tail, source=text + "".join(reversed(brackets)))
     if not final and rejected and rejected[-1].end == len(source):
         rejected.pop()
     return Scan(statements, tail, consumed, incomplete, rejected, open_state)

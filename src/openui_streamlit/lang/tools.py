@@ -8,6 +8,7 @@ import math
 from collections.abc import Callable, Mapping
 from copy import deepcopy
 from dataclasses import dataclass, field, replace
+from graphlib import TopologicalSorter
 from time import monotonic
 from typing import Any, Protocol
 
@@ -100,6 +101,7 @@ class ToolManager:
         self.publish = publish
         self.program = Program({}, None)
         self._queries: dict[str, _Query] = {}
+        self._query_order: tuple[str, ...] = ()
         self._mutations: dict[str, _Mutation] = {}
         self._loop: asyncio.AbstractEventLoop | None = None
         self._tasks: set[asyncio.Task[Any]] = set()
@@ -130,6 +132,16 @@ class ToolManager:
                 query.inputs = None
                 query.error = None
         self._queries, self._mutations = queries, mutations
+        if not program.final or not queries:
+            self._query_order = ()
+            return
+        # Visit parents first even for forward references. Cycles are already
+        # diagnosed by the parser and never become ready.
+        graph = {
+            name: () if name in program.cyclic_queries else program.query_dependencies.get(name, ())
+            for name in queries
+        }
+        self._query_order = tuple(TopologicalSorter(graph).static_order())
 
     def start(self, *, schedule_timers: bool = True) -> None:
         loop = asyncio.get_running_loop()
@@ -239,13 +251,16 @@ class ToolManager:
         ):
             return
         evaluator = self.evaluator()
-        for name, query in self._queries.items():
+        ready: set[str] = set()
+        for name in self._query_order:
+            query = self._queries[name]
             deps = self.program.query_dependencies.get(name, ())
-            if name in self.program.cyclic_queries or any(
-                self._queries[dep].result is MISSING for dep in deps
-            ):
-                self._cancel_query(name, query)
-                query.inputs = None
+            if name in self.program.cyclic_queries or not ready.issuperset(deps):
+                # Keep a future poll's deadline. If it comes due while blocked,
+                # invalidate the inputs so it runs once the parent recovers.
+                if query.task is not None or force == name or name in self.program.cyclic_queries:
+                    query.inputs = None
+                    self._cancel_query(name, query)
                 continue
             tool, args = self._invocation(query.expr, name, evaluator)
             state_reads = self.program.query_state_reads.get(name, ())
@@ -257,6 +272,10 @@ class ToolManager:
             }
             if json_equal(inputs, query.inputs) and (force != name or query.task is not None):
                 if query.task is None:
+                    # A cached result can remain visible after a failed refresh,
+                    # but only a current success can supply another tool's inputs.
+                    if query.error is None and query.result is not MISSING:
+                        ready.add(name)
                     self._reconcile_refresh(name, query, evaluator)
                 continue
             self._cancel_query(name, query)
