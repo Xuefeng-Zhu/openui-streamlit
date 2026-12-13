@@ -1310,3 +1310,103 @@ stream(chunks(), key="typed")
     app.run()
     assert not app.exception
     assert [item.value for item in app.text] == ["true"]
+
+
+def test_registered_action_rejects_legacy_objects_and_aliased_invalid_calls():
+    app = _app(r"""
+import streamlit as st
+from openui_streamlit import Library, render
+
+library = Library()
+library.action("Share", params={
+    "type":"object", "required":["title"],
+    "properties":{"title":{"type":"string"}, "mode":{"type":"string","default":"a"}}
+})
+events = st.session_state.setdefault("events", [])
+render('''
+root = Stack([Button("Bad", @Share(1)), Button("Object", {type:"Share",params:{title:1}}),
+              Button("Alias", a), Button("Good", @Share("Hello")), Button("Send")])
+a = b
+b = @NoSuch(3)
+''', library=library, key="share", on_action=events.append)
+""").run()
+    for index in range(3):
+        app.button[index].click().run()
+        assert not app.exception and app.session_state.events == []
+    app.button[3].click().run()
+    app.button[4].click().run()
+    share, send = app.session_state.events
+    assert share["type"] == "Share" and share["params"] == {"title": "Hello", "mode": "a"}
+    assert send["humanFriendlyMessage"] == "Send"
+
+
+def test_page_event_includes_bound_and_unbound_named_fields():
+    app = _app(r"""
+import streamlit as st
+from openui_streamlit import render
+
+events = st.session_state.setdefault("events", [])
+render('''root = Stack([Input("alias",null,null,null,$name),Input("note"),Button("Go")])
+$name = "before"''', key="page", on_action=events.append)
+""").run()
+    app.text_input[0].set_value("after").run()
+    app.text_input[1].set_value("hello").run()
+    app.button[0].click().run()
+    (event,) = app.session_state.events
+    assert "formName" not in event
+    assert event["formState"] == {
+        "$name": "after",
+        "alias": {"componentType": "input", "value": "after"},
+        "note": {"componentType": "input", "value": "hello"},
+    }
+
+
+def test_incompatible_message_shape_uses_native_placeholder(monkeypatch):
+    from openui_streamlit import _streamlit_messages
+
+    monkeypatch.setattr(_streamlit_messages, "ForwardMsg", object)
+    app = _app(_CUSTOM_RENDER_APP)
+    app.session_state.issues = []
+    app.session_state.source = 'root = Stack([Custom("broken"),TextContent("sibling")])'
+    app.run()
+    assert not app.exception
+    assert [item.value for item in app.markdown] == ["sibling"]
+    assert [item.code for item in app.session_state.issues] == ["render-error"]
+
+
+def test_full_preview_clears_the_previous_row_before_drawing_a_shorter_one(monkeypatch):
+    from streamlit.runtime.forward_msg_queue import ForwardMsgQueue
+
+    updates = []
+    enqueue = ForwardMsgQueue.enqueue
+
+    def observe(queue, message):
+        if message.delta.HasField("new_element"):
+            element = message.delta.new_element
+            updates.append(
+                (
+                    tuple(message.metadata.delta_path),
+                    element.WhichOneof("type"),
+                    element.markdown.body,
+                )
+            )
+        return enqueue(queue, message)
+
+    monkeypatch.setattr(ForwardMsgQueue, "enqueue", observe)
+    monkeypatch.setattr("openui_streamlit._render._PREVIEW_INTERVAL", 0)
+    app = _app(r"""
+from openui_streamlit import stream
+
+stream(['root = Stack([TextContent("Prior"),TextContent("Obsolete"),Button("Old")], "row")\n',
+        'root = Stack([TextContent("Current")], "row")\n'], key="rows")
+""").run()
+    assert not app.exception
+    old = next(i for i, (_, _, text) in enumerate(updates) if text == "Obsolete")
+    current = next(i for i, (_, _, text) in enumerate(updates) if text == "Current")
+    old_path = updates[old][0]
+    assert any(
+        kind == "empty" and old_path[: len(path)] == path
+        for path, kind, _ in updates[old + 1 : current]
+    )
+    assert [item.value for item in app.markdown] == ["Current"]
+    assert not app.button

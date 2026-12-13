@@ -22,6 +22,25 @@ def main() -> None:
         browser = playwright.chromium.launch(
             executable_path=options.chromium, args=["--no-sandbox"]
         )
+        for mode, label in (("replacement", "Current"), ("conditional", "Closed")):
+            preview = browser.new_page()
+            preview.goto(f"{options.url}?preview={mode}")
+            old = preview.get_by_role("button", name="Old", exact=True)
+            extra = preview.get_by_text("Obsolete", exact=True)
+            expect(old).to_be_disabled()
+            expect(extra).to_be_visible()
+            current = preview.get_by_text(label, exact=True)
+            expect(current).to_be_visible()
+            expect(old).to_have_count(0, timeout=1000)
+            expect(extra).to_have_count(0, timeout=1000)
+            done = preview.get_by_text("Producer finished", exact=True)
+            expect(done).to_have_count(0)
+            expect(done).to_be_visible()
+            expect(current).to_have_count(1)
+            expect(old).to_have_count(0)
+            expect(extra).to_have_count(0)
+            preview.close()
+
         page = browser.new_page(viewport={"width": 1280, "height": 1000})
         guide_url = "http://127.0.0.1:1/guide"
         page.context.route(guide_url, lambda route: route.fulfill(body="Hub guide"))

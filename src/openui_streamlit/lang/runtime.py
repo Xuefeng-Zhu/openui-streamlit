@@ -106,6 +106,7 @@ class Runtime:
         self._functions = dict(functions or {})
         self._state = deepcopy(dict(state or {}))
         self._written = set(self._state)
+        self._provisional: dict[str, Any] = {}
         self._defaults: dict[str, Any] = {}
         provider = CallableTools(tools) if tools is None or isinstance(tools, Mapping) else tools
         self._tools = ToolManager(provider, self._evaluator, self._render)
@@ -180,9 +181,20 @@ class Runtime:
                 defaults[name] = None if value is MISSING else value
         for name in program.state_names:
             defaults.setdefault(name, None)
+        # A later fence can discard provisional declarations. Restore what
+        # preceded the preview, preserving writes made while it was visible.
+        for name, previous in self._provisional.items():
+            if name not in self._written:
+                if previous is MISSING:
+                    self._state.pop(name, None)
+                else:
+                    self._state[name] = previous
+        self._provisional.clear()
         self._defaults = defaults
         for name, value in defaults.items():
             if name not in self._written:
+                if not program.final:
+                    self._provisional[name] = self._state.get(name, MISSING)
                 self._state[name] = deepcopy(value)
         return self._update()
 
@@ -480,7 +492,7 @@ class Runtime:
         emit_to: Callable[[dict[str, Any]], Any] | None,
     ) -> bool:
         kind = action.get("type")
-        if not isinstance(kind, str):
+        if not isinstance(kind, str) or kind in self.library.actions:
             return False
         raw_params = action.get("params")
         params = dict(raw_params) if isinstance(raw_params, Mapping) else {}
@@ -505,11 +517,10 @@ class Runtime:
         fields = deepcopy(self._forms.get(form, {}))
         for control in controls:
             if isinstance(control.value, Binding):
-                if form is not None:
-                    fields[control.name] = {
-                        "value": self.read(control.value),
-                        "componentType": control.component_type,
-                    }
+                fields[control.name] = {
+                    "value": self.read(control.value),
+                    "componentType": control.component_type,
+                }
             elif control.value is not None:
                 fields.setdefault(
                     control.name,

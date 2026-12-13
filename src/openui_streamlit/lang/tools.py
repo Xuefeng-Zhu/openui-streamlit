@@ -32,9 +32,10 @@ class ToolProvider(Protocol):
 class ToolCallError(Exception):
     """A provider can classify an error, including an MCP error."""
 
-    def __init__(self, message: str, *, code: str = "tool-error"):
+    def __init__(self, message: str, *, code: str = "tool-error", hint: str | None = None):
         super().__init__(message)
         self.code = code
+        self.hint = hint
 
 
 class CallableTools:
@@ -116,9 +117,11 @@ class ToolManager:
                 continue
             if statement.kind == Kind.QUERY:
                 former = self._queries.get(name)
-                if not former or former.expr.args[:2] != statement.value.args[:2]:
+                if not former or former.expr.args[:1] != statement.value.args[:1]:
                     former = _Query(statement.value)
                 else:
+                    # refresh() compares evaluated inputs and detaches stale
+                    # requests. Keep the last result during an argument edit.
                     former.expr = statement.value
                 queries[name] = former
             elif statement.kind == Kind.MUTATION:
@@ -262,7 +265,13 @@ class ToolManager:
                     query.inputs = None
                     self._cancel_query(name, query)
                 continue
-            tool, args = self._invocation(query.expr, name, evaluator)
+            invocation = self._invocation(query.expr, name, evaluator)
+            if isinstance(invocation, OpenUIError):
+                self._cancel_query(name, query)
+                query.inputs = None
+                query.error = invocation
+                continue
+            tool, args = invocation
             state_reads = self.program.query_state_reads.get(name, ())
             inputs = {
                 "tool": tool,
@@ -279,6 +288,8 @@ class ToolManager:
                     self._reconcile_refresh(name, query, evaluator)
                 continue
             self._cancel_query(name, query)
+            if query.error and query.error.source == "runtime":
+                query.error = None
             query.inputs = deepcopy(inputs)
             self._subscribe_query(name, query, tool, args)
 
@@ -295,7 +306,12 @@ class ToolManager:
         mutation = self._mutations.get(name)
         if mutation is None or mutation.status == "loading":
             return False
-        tool, args = self._invocation(mutation.expr, name, self.evaluator())
+        invocation = self._invocation(mutation.expr, name, self.evaluator())
+        if isinstance(invocation, OpenUIError):
+            mutation.status, mutation.data, mutation.error = "error", None, invocation
+            self.publish()
+            return False
+        tool, args = invocation
         mutation.status, mutation.data, mutation.error = "loading", None, None
         self.publish()
         try:
@@ -369,10 +385,15 @@ class ToolManager:
             )
 
     @staticmethod
-    def _invocation(expr: Call, name: str, evaluator: Evaluator) -> tuple[str, dict[str, Any]]:
+    def _invocation(
+        expr: Call, name: str, evaluator: Evaluator
+    ) -> tuple[str, dict[str, Any]] | OpenUIError:
+        start = len(evaluator.errors)
         ctx = Context(name, stack=(name,))
         tool = evaluator.value(expr.args[0], ctx) if expr.args else None
         args = evaluator.value(expr.args[1], ctx) if len(expr.args) > 1 else None
+        if len(evaluator.errors) > start:
+            return evaluator.errors[start]
         return string(tool), args if isinstance(args, dict) else {}
 
     async def _call(
@@ -392,7 +413,8 @@ class ToolManager:
             return await self.provider.call(tool, deepcopy(args)), None
         except Exception as exception:
             code = exception.code if isinstance(exception, ToolCallError) else "tool-error"
-            return None, OpenUIError(source, code, str(exception), name, tool_name=tool)
+            hint = exception.hint if isinstance(exception, ToolCallError) else None
+            return None, OpenUIError(source, code, str(exception), name, hint=hint, tool_name=tool)
 
     async def _fetch(
         self, name: str, request: _QueryRequest, tool: str, args: dict[str, Any]

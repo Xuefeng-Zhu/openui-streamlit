@@ -346,3 +346,41 @@ def test_stable_statements_reuse_compilation_but_recompute_dependencies():
     assert replacement == StreamingParser(library).push(parser.source)
     assert not replacement.query_state_reads
     assert parser.end() == parse(parser.source, library)
+
+
+def test_missing_operand_keeps_prefix_and_reports_only_on_completion():
+    changes = []
+    runtime = Runtime(library_spec(), on_errors=changes.append)
+    parser = StreamingParser(runtime.library)
+    for chunk in ('root = TextContent("Total: " + ', ")"):
+        assert runtime.load(parser.push(chunk)).root.props["text"] == "Total: "
+        assert changes == []
+    frame = runtime.load(parser.end())
+    assert frame.root.props["text"] == "Total: "
+    ((issue,),) = changes
+    assert (issue.code, issue.statement_id) == ("missing-operand", "root")
+    runtime.load('root = TextContent("Total: " + 42)')
+    assert changes == [(issue,), ()]
+
+
+def test_registering_a_missing_component_clears_the_mounted_issue_list():
+    app = AppTest.from_string("""
+import streamlit as st
+from openui_streamlit import Library, render
+
+library = Library()
+if st.session_state.fixed:
+    library.register("Badge", render=lambda ctx, props, children: st.markdown("Ready"))
+render('root = Stack([Badge()])', key="badge", library=library,
+       on_errors=st.session_state.changes.append)
+""")
+    app.session_state.changes = []
+    app.session_state.fixed = False
+    app.run()
+    app.session_state.fixed = True
+    app.run()
+    assert not app.exception and app.markdown[0].value == "Ready"
+    assert [[issue.code for issue in issues] for issues in app.session_state.changes] == [
+        ["unknown-component"],
+        [],
+    ]

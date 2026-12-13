@@ -194,3 +194,94 @@ p = Query("parent", {id: $id}, {v: 0})
         assert runtime.frame.root.props["text"] == "2"
 
     asyncio.run(exercise())
+
+
+def test_query_argument_patch_refetches_with_cached_data_and_ignores_stale_reply():
+    async def exercise():
+        entered, release = asyncio.Event(), asyncio.Event()
+
+        async def read(args):
+            if args["id"] == 2:
+                entered.set()
+                try:
+                    await release.wait()
+                except asyncio.CancelledError:
+                    await asyncio.wait_for(release.wait(), timeout=2)
+            return {"text": f"fetched-{args['id']}"}
+
+        runtime = Runtime(library_spec(), tools={"read": read})
+        query = 'q = Query("read", {id:1}, {text:"default"})'
+        runtime.load("root = TextContent(q.text)\n" + query)
+        runtime.start()
+        await runtime.wait_idle()
+        assert runtime.frame.root.props["text"] == "fetched-1"
+        frame = runtime.apply_patch(query.replace("id:1", "id:2"))
+        await asyncio.wait_for(entered.wait(), timeout=2)
+        assert runtime.tool_statuses()["q"] == "refetching"
+        assert frame.root.props["text"] == "fetched-1"
+        runtime.apply_patch(query.replace("id:1", "id:3"))
+        await asyncio.sleep(0)
+        assert runtime.frame.root.props["text"] == "fetched-3"
+        release.set()
+        await runtime.wait_idle()
+        assert runtime.frame.root.props["text"] == "fetched-3"
+
+    asyncio.run(exercise())
+
+
+def test_tool_argument_function_errors_block_calls_and_clear_on_recovery():
+    from openui_streamlit import Library
+
+    library = Library()
+
+    @library.function(
+        "Double",
+        params={"type": "object", "properties": {"n": {"type": "number"}}, "required": ["n"]},
+    )
+    def double(params):
+        return 2 * params["n"]
+
+    async def exercise(kind):
+        calls, changes = [], []
+        runtime = Runtime(
+            library.spec,
+            functions=library.functions,
+            tools={"send": calls.append},
+            on_errors=changes.append,
+        )
+        runtime.load(f"""root = Button("Run", @Run(job))
+$v = "bad"
+job = {kind}("send", {{x:@Double($v)}})""")
+        runtime.start()
+        if kind == "Mutation":
+            assert not await runtime.dispatch(runtime.frame.root.props["action"])
+        await runtime.wait_idle()
+        assert calls == []
+        ((issue,),) = changes
+        assert issue.code == "runtime-error" and issue.statement_id == "job"
+        runtime.set_state("$v", 3)
+        if kind == "Mutation":
+            assert await runtime.dispatch(runtime.frame.root.props["action"])
+        await runtime.wait_idle()
+        assert calls == [{"x": 6}]
+        assert changes == [(issue,), ()]
+
+    for kind in ("Query", "Mutation"):
+        asyncio.run(exercise(kind))
+
+
+def test_mutation_failure_preserves_provider_hint():
+    from openui_streamlit.lang import ToolCallError
+
+    async def fail(args):
+        raise ToolCallError("Queue full", hint="Try again later")
+
+    runtime = Runtime(library_spec(), tools={"write": fail})
+    frame = runtime.load('root = Button("Save", @Run(save))\nsave = Mutation("write", {})')
+    assert not asyncio.run(runtime.dispatch(frame.root.props["action"]))
+    (error,) = runtime.frame.errors
+    assert (error.tool_name, error.message, error.hint) == (
+        "write",
+        "Queue full",
+        "Try again later",
+    )

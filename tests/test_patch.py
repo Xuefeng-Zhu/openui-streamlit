@@ -192,3 +192,30 @@ def test_raw_newline_preserves_json_escapes_across_chunks():
     frame = runtime.load(parser.push('41")'))
     assert frame.root.props["text"] == "before\t\nA"
     assert runtime.load(parser.source).root.props["text"] == "before\t\nA"
+
+
+def test_fence_removes_provisional_defaults_but_keeps_written_and_prior_state():
+    runtime = Runtime(library_spec())
+    runtime.load('$prior = "saved"\nroot = TextContent($prior)')
+    parser = StreamingParser(runtime.library)
+    runtime.load(
+        parser.push('$stray = 1\n$prior = 2\n$draft = "initial"\nroot = TextContent($draft)\n')
+    )
+    runtime.set_state("$draft", "typed")
+    preview = runtime.load(parser.push('```openui\nroot = TextContent("[" + $draft + "]")\n```'))
+    for frame in (preview, runtime.load(parser.end())):
+        assert frame.state == {"$prior": "saved", "$draft": "typed"}
+        assert frame.root.props["text"] == "[typed]"
+
+
+def test_binding_at_column_one_is_an_argument_across_chunk_boundaries():
+    runtime = Runtime(library_spec())
+    source = 'root = Input("x",null,null,null,\n$x = $value)'
+    for split in range(len(source)):
+        parser = StreamingParser(runtime.library)
+        parser.push(source[:split])
+        parser.push(source[split:])
+        frame = runtime.load(parser.end())
+        assert not frame.errors and not frame.program.diagnostics
+        assert frame.root.props["value"].name == "$x"
+        assert frame.root.props["value"].setter is not None

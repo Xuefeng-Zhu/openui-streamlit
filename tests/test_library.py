@@ -103,6 +103,7 @@ st.session_state.runtime = render(
     [
         ({"type": "string"}, "object"),
         ({"type": "object", "properties": []}, "properties"),
+        ({"type": "object", "properties": {"item": {"allOf": [False]}}}, "item.*allOf"),
         ({"type": "object", "required": "item"}, "required"),
         ({"type": "object", "required": ["missing"]}, "missing"),
         ({"type": "object", "properties": {"item": None}}, "item"),

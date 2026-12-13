@@ -73,6 +73,8 @@ class Evaluator:
         self.final = final
         self.defaults = defaults
         self.errors: list[OpenUIError] = []
+        self._scalars: dict[str, Any] = {}
+        self._cycles = 0
 
     def error(self, ctx: Context, message: str, *, hint: str | None = None) -> None:
         if self.final:
@@ -98,16 +100,39 @@ class Evaluator:
     def reference(self, name: str, ctx: Context) -> Any:
         if name in ctx.locals:
             return ctx.locals[name]
-        if name.startswith("$"):
-            return self.state.get(name)
-        if name in ctx.stack or name not in self.statements:
-            return MISSING
-        statement = self.statements[name]
-        if statement.kind in (Kind.QUERY, Kind.MUTATION):
-            return self.tool_result(name)
-        return self.value(
-            statement.value, replace(ctx, statement_id=name, stack=(*ctx.stack, name))
-        )
+        # Only the inline template sees iterator locals. Follow plain aliases
+        # without spending a Python stack frame on every declaration.
+        aliases: dict[str, None] = {}
+        while True:
+            if name.startswith("$"):
+                return self.state.get(name)
+            if name in aliases or name in ctx.stack:
+                self._cycles += 1
+                return MISSING
+            if name in self._scalars:
+                return self._scalars[name]
+            statement = self.statements.get(name)
+            if statement is None:
+                return MISSING
+            if statement.kind in (Kind.QUERY, Kind.MUTATION):
+                return self.tool_result(name)
+            aliases[name] = None
+            if not isinstance(statement.value, Ref):
+                break
+            name = statement.value.name
+
+        before = self._cycles, len(self.errors)
+        scope = replace(ctx, statement_id=name, locals={}, stack=(*ctx.stack, *aliases))
+        result = self.value(statement.value, scope)
+        # Cycles depend on the current path, and defaults read a growing store.
+        # Components, actions and mutable values must stay distinct per use.
+        if (
+            not self.defaults
+            and before == (self._cycles, len(self.errors))
+            and isinstance(result, (str, int, float, bool))
+        ):
+            self._scalars.update(dict.fromkeys(aliases, result))
+        return result
 
     def deferred(self, value: Deferred) -> Any:
         return self.value(value.expr, Context(value.statement_id, value.locals, value.stack))
@@ -125,7 +150,7 @@ class Evaluator:
             statement = self.statements.get(name)
             if statement is not None and statement.kind is Kind.VALUE:
                 definitions[name] = statement.value
-                pending.extend(references(statement.value, scope))
+                pending.extend(references(statement.value))
         return Deferred(expr, ctx.statement_id, dict(ctx.locals), ctx.stack, definitions)
 
     def _eval(self, expr: Expr, ctx: Context) -> Any:
@@ -231,6 +256,14 @@ class Evaluator:
             if prop is not None:
                 value = self.value(prop, prop_ctx)
             value, bad = self._parameter(value, parameter, prop_ctx, keep_null=True)
+            if (
+                value is MISSING
+                and prop is not None
+                and self.library.slot(parameter.schema) == "action"
+            ):
+                # An explicit expression that failed (including through an alias)
+                # must never fall through to the host's omitted-action behavior.
+                value = Action(())
             if value is MISSING and parameter.required and (bad or self.final):
                 if not bad and prop is not None:
                     self.error(prop_ctx, f"Required prop {key!r} evaluated to null")

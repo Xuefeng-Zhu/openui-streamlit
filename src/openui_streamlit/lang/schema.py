@@ -55,7 +55,7 @@ def validate_schema(schema: Schema, path: str, *, parameters: bool = False) -> N
     additional = schema.get("additionalProperties", True)
     if not isinstance(additional, bool):
         validate_schema(additional, f"{path}.additionalProperties")
-    for key in ("anyOf", "oneOf"):
+    for key in ("anyOf", "oneOf", "allOf"):
         if key in schema:
             options = schema[key]
             if not isinstance(options, list) or not options:

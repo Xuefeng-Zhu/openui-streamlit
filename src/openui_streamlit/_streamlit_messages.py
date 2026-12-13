@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
+from functools import lru_cache
 from threading import get_ident
 
 from streamlit.proto.ForwardMsg_pb2 import ForwardMsg
@@ -75,6 +76,23 @@ class StagedMessages:
             self._enqueue(restored)
 
 
+@lru_cache(maxsize=1)
+def _supports_replay(message_type: type[ForwardMsg]) -> bool:
+    """Probe the protobuf operations needed to relocate a saved subtree."""
+    try:
+        probe = message_type()
+        probe.CopyFrom(message_type())
+        probe.HasField("delta")
+        probe.delta.HasField("add_block")
+        probe.delta.new_element.WhichOneof("type")
+        path = probe.metadata.delta_path
+        path[:0] = (0, 1)
+        del path[:1]
+        return tuple(path) == (1,)
+    except (AttributeError, TypeError, ValueError, NotImplementedError):
+        return False
+
+
 @contextmanager
 def stage_messages() -> Iterator[StagedMessages | None]:
     # Intercept before Streamlit hashes messages, so snapshots can be moved to
@@ -82,7 +100,7 @@ def stage_messages() -> Iterator[StagedMessages | None]:
     script = get_script_run_ctx(suppress_warning=True)
     enqueue = getattr(script, "enqueue", None)
     attributes = getattr(script, "__dict__", None)
-    if not callable(enqueue) or attributes is None:
+    if not callable(enqueue) or attributes is None or not _supports_replay(ForwardMsg):
         yield None
         return
 

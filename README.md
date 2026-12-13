@@ -63,7 +63,10 @@ st.write(f"Events received = {len(events)}")
 
 Form buttons that send events or run mutations validate fields regardless of
 button style. Use `@Reset` or `@Set` for a local cancel action that can run
-while a field is invalid.
+while a field is invalid. Page-level events include both raw state variables
+and named fields with their values and component types. A form event includes
+only that form's fields. Use the positional `@Name(...)` syntax for registered
+actions. Legacy event objects cannot dispatch a registered action.
 
 ### Export and test a wheel
 
@@ -204,13 +207,22 @@ widgets, `ctx.widget_key()` for stable keys, `ctx.get_state()` and
 `streamlit run examples/custom_component.py` to try a custom slider, function,
 and action.
 
+If a custom renderer fails, the view reports a render error and replays its
+last successful output with interactive controls disabled or omitted. On
+Streamlit versions without compatible message staging, a native placeholder
+clears partial output. Siblings remain visible, and the failed component can
+render again on the next rerun.
+
 ## Tools and MCP
 
 Pass a callable, a sequence of named callables, or a name-to-callable mapping
 as `tools=`. Arguments are taken from OpenUI `Query` and `Mutation` objects.
 Tool type hints and docstrings generate the model-facing descriptions. Use
 `async def` for tools that access Streamlit session state because synchronous
-tools run in a worker thread.
+tools run in a worker thread. When a patch changes a query's arguments, its
+last successful result stays visible while the new request runs. Runtime
+errors evaluating tool arguments prevent the call and reach the issue
+callbacks.
 
 `PythonTools(my_tools, dataframes={"shipments": df})` adds
 `query_shipments(where=..., columns=..., limit=...)`. It returns `rows` and

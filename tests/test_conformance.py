@@ -223,3 +223,61 @@ sortedIndexed = TextContent("" + @Sort(rows, "tags.0.label", "asc").name)
         "first,second",
         "second,first",
     ]
+
+
+def test_each_keeps_named_dependencies_global_and_captures_only_inline_locals():
+    library = library_spec()
+    runtime = lang.Runtime(library)
+    frame = runtime.load("""
+x = 100
+other = x + 10
+root = Stack([TextContent("" + @Each([1,2], "x", other)),
+    Stack(@Each([1,2], "x", Button("Pick", @Set($picked, [x, other, @Each([8,9], "x", x)]))))])
+""")
+    assert frame.root.props["children"][0].props["text"] == "110,110"
+    restored = lang.Runtime(library)
+    restored.load(lang.serialize(frame.root, library))
+    for view in (runtime, restored):
+        buttons = view.frame.root.props["children"][1].props["children"]
+        for i, button in enumerate(buttons, 1):
+            assert asyncio.run(view.dispatch(button.props["action"]))
+            assert view.state["$picked"] == [i, 110, [8, 9]]
+
+
+def test_shared_scalar_work_is_linear_per_frame_and_elements_stay_independent(monkeypatch):
+    from openui_streamlit.lang import evaluation
+
+    operations = []
+    binary = evaluation.binary
+
+    def count(op, left, right):
+        operations.append(op)
+        return binary(op, left, right)
+
+    monkeypatch.setattr(evaluation, "binary", count)
+    runtime = lang.Runtime(library_spec())
+    levels = [f"n{i + 1} = n{i} + n{i}" for i in range(16)]
+    runtime.load(
+        "\n".join(
+            ["root = Stack([a,a])", 'a = TextContent("" + n16)', "$v = 1", "n0 = $v", *levels]
+        )
+    )
+    for value in (1, 2):
+        if value == 2:
+            operations.clear()
+            runtime.set_state("$v", value)
+        first, second = runtime.frame.root.props["children"]
+        assert first is not second
+        assert first.props["text"] == second.props["text"] == str(value * 65536)
+        assert len(operations) == 18
+
+
+def test_long_alias_chain_and_cycle():
+    runtime = lang.Runtime(library_spec())
+    aliases = [f"n{i} = n{i + 1}" for i in range(400)]
+    source = "\n".join(['root = TextContent("" + n0)', *aliases])
+    frame = runtime.load(source + "\nn400 = 1")
+    assert not frame.errors and frame.root.props["text"] == "1"
+    cycle = runtime.load(source + "\nn400 = n0")
+    assert cycle.program.unresolved == ("n0",)
+    assert not cycle.errors and cycle.root.props["text"] == ""

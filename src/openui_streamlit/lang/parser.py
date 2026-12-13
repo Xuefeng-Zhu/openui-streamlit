@@ -20,6 +20,7 @@ from .syntax import (
     Expr,
     Kind,
     Literal,
+    MissingOperand,
     Object,
     ParseDiagnostic,
     Ref,
@@ -227,6 +228,8 @@ def value_matches(value: Any, schema: Schema, library: LibrarySpec, *, final: bo
         if _contains_action(value):
             return True
         if isinstance(value, dict) and isinstance(value.get("type"), str):
+            if value["type"] in library.actions:
+                return False
             # LibrarySpec represents legacy action objects with ordinary JSON schemas.
             if (name := schema.get("$ref")) and name.startswith("#/$defs/"):
                 schema = library.definitions.get(name.removeprefix("#/$defs/"), {})
@@ -484,6 +487,17 @@ class _Compiler:
             return Object(tuple((key, self.expr(item)) for key, item in value.items))
         if isinstance(value, Unary):
             return replace(value, value=self.expr(value.value))
+        if isinstance(value, MissingOperand):
+            if self.final:
+                self.errors.append(
+                    OpenUIError(
+                        "parser",
+                        "missing-operand",
+                        f"Expected a value after {value.operator}",
+                        self.statement,
+                    )
+                )
+            return Literal(None)
         if isinstance(value, Binary):
             return replace(value, left=self.expr(value.left), right=self.expr(value.right))
         if isinstance(value, Conditional):

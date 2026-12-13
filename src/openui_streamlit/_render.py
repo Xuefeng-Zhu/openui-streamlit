@@ -320,6 +320,7 @@ def _view(
 ) -> _View:
     namespace = f"openui:{key}"
     view = st.session_state.get(namespace)
+    previous = view
     if supplied is not None:
         if view is None or view.runtime is not supplied:
             view = _View(namespace, supplied)
@@ -339,13 +340,13 @@ def _view(
             return view
         functions = library.functions if isinstance(library, Library) else None
         if view is None or view.setup_error or view.runtime.library != spec:
-            previous = view
             view = _View(namespace, Runtime(spec, functions=functions))
-            if previous and previous.setup_error:
-                view.reported_list = previous.reported_list
         else:
             view.runtime.set_functions(functions)
         view.runtime.set_tool_provider(PythonTools(tools))
+    if previous is not None and view is not previous:
+        # The issue list belongs to the mounted key across library repairs.
+        view.reported_list = previous.reported_list
     st.session_state[namespace] = view
     return view
 
@@ -439,7 +440,9 @@ def _replace_preview_leaf(
             slot.empty()
         return False
     if stage is not None:
-        if not stage.messages:
+        # A container delta alone can retain trailing descendants from the
+        # last draw. Clear it only after the replacement has succeeded.
+        if not stage.messages or stage.messages[0].delta.HasField("add_block"):
             slot.empty()
         stage.publish()
     return True
@@ -752,7 +755,7 @@ def stream(
     next_preview = 0.0
 
     def publish_preview() -> None:
-        nonlocal last_drawable, previous, next_preview, pending, retained
+        nonlocal body, last_drawable, previous, next_preview, pending, retained
         next_preview = monotonic() + _PREVIEW_INTERVAL
         program, pending = pending, None
         assert program is not None
@@ -763,6 +766,22 @@ def stream(
             _preview_equal(frame.root, previous.root)
             and _preview_equal(frame.state, previous.state)
         ):
+            if previous is not None and previous.root is not None:
+                if frame.root is None:
+                    # Keep the last drawable preview during a partial replacement.
+                    return
+                single = (
+                    previous.root.type in _PREVIEW_SINGLE_ELEMENTS
+                    and frame.root.type in _PREVIEW_SINGLE_ELEMENTS
+                )
+                if not single and (
+                    retained is None or _preview_border(frame.root, custom=False) is None
+                ):
+                    # A full redraw may shrink a row or remove nested controls.
+                    # Separate paths prevent Streamlit coalescing clear + redraw.
+                    body.empty()
+                    body = st.empty()
+                    retained = None
             errors, retained = _draw_stream_preview(body, preview_context, frame, retained)
             previous = frame
             if debug:

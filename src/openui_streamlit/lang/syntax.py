@@ -280,6 +280,11 @@ class Literal(Expr):
 
 
 @dataclass(frozen=True)
+class MissingOperand(Expr):
+    operator: str
+
+
+@dataclass(frozen=True)
 class Ref(Expr):
     name: str
 
@@ -416,6 +421,9 @@ class _Expressions:
                     self.take("]")
         while (precedence := _PRECEDENCE.get(self.peek(), -1)) >= minimum:
             op = self.take().kind
+            if self.peek() in _CLOSE.values():
+                # An implicit closer can become a real operand on the next push.
+                return Binary(op, left, MissingOperand(op))
             left = Binary(op, left, self.expression(precedence + 1))
         if minimum == 0 and self.accept("?"):
             yes = self.expression()
@@ -527,8 +535,11 @@ def scan(source: str, unprefixed: frozenset[str] = frozenset(), *, final: bool =
                 header = _HEADER.match(source, following.start(1))
                 if header is None or (not final and header.end() == len(source)):
                     continue
-                # An indented state assignment can be a legacy expression.
-                if header[0].startswith("$") and source[following.start(1) - 1] in " \t":
+                # A binding can start at column one after an argument separator.
+                if header[0].startswith("$") and (
+                    source[following.start(1) - 1] in " \t"
+                    or (brackets and brackets[-1] == ")" and line[-1].kind == ",")
+                ):
                     continue
                 reason = (
                     f"Unclosed delimiter, expected {brackets[-1]!r}"

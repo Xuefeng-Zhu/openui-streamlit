@@ -1,6 +1,30 @@
+from time import sleep
+
 import streamlit as st
 
 from openui_streamlit import render, stream
+
+
+def row_chunks(conditional):
+    if conditional:
+        yield (
+            'root = Stack([title, extra, act], "row")\n'
+            'title = TextContent($closed ? "Closed" : "Open")\n'
+            'extra = $closed ? null : TextContent("Obsolete")\n'
+            'act = $closed ? null : Button("Old")\n'
+        )
+    else:
+        yield 'root = Stack([TextContent("Prior"), TextContent("Obsolete"), Button("Old")], "row")\n'
+    sleep(1.5)
+    yield "$closed = true\n" if conditional else 'root = Stack([TextContent("Current")], "row")\n'
+    sleep(2)
+
+
+if "preview" in st.query_params:
+    stream(row_chunks(st.query_params["preview"] == "conditional"), key="rows")
+    st.caption("Producer finished")
+    st.stop()
+
 
 st.session_state.setdefault("late", False)
 st.session_state.runs = st.session_state.get("runs", 0) + 1

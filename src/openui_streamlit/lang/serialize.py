@@ -97,7 +97,7 @@ def serialize(
                 local = locals_[name]
                 return name if local is _ITERATOR else value(local)
             if name in definitions and name not in active:
-                return expression(definitions[name], locals_, definitions, active | {name})
+                return expression(definitions[name], {}, definitions, active | {name})
             return name
         if isinstance(expr, Array):
             return f"[{', '.join(map(render, expr.items))}]"
