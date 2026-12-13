@@ -27,6 +27,16 @@ def test_readme_hello_snippet(tmp_path):
     assert app.text_input[0].placeholder == "Type your name"
 
 
+def test_readme_stream_reruns_deliver_one_event_per_click():
+    readme = (CHECKOUT / "README.md").read_text(encoding="utf-8")
+    snippet = re.findall(r"```python\n(.*?)\n```", readme, flags=re.DOTALL)[1]
+    app = AppTest.from_string(snippet, default_timeout=20).run()
+    app.button[0].click().run()
+    app.run()
+    assert not app.exception
+    assert [event["humanFriendlyMessage"] for event in app.session_state.events] == ["Next"]
+
+
 @patch.dict(os.environ, OPENUI_API_KEY="")
 def test_example_replay_handles_filter_submission_and_opens_live_chat():
     example = CHECKOUT / "examples" / "app.py"

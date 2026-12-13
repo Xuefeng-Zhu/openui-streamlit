@@ -40,6 +40,31 @@ name = Input("name", "Type your name")
 render(source, key="welcome")
 ```
 
+### Stream once and handle clicks on reruns
+
+Call `stream` once per response. It starts a new preview and clears pending
+widget actions when the response finishes. Save the returned runtime in session
+state and call `render` with the same key and handler on subsequent runs so a
+click reaches the handler once. Try this in place of the Hello program.
+
+```python
+import streamlit as st
+from openui_streamlit import render, stream
+
+events = st.session_state.setdefault("events", [])
+if "answer" not in st.session_state:
+    chunks = ['root = Button("Continue", ', '@ToAssistant("Next"))']
+    st.session_state.answer = stream(chunks, key="welcome", on_action=events.append)
+else:
+    render(st.session_state.answer, key="welcome", on_action=events.append)
+
+st.write(f"Events received = {len(events)}")
+```
+
+Form buttons that send events or run mutations validate fields regardless of
+button style. Use `@Reset` or `@Set` for a local cancel action that can run
+while a field is invalid.
+
 ### Export and test a wheel
 
 From the checkout with the virtual environment active, build a wheel for
