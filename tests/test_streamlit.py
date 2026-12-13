@@ -765,13 +765,14 @@ send = Button("Send", @ToAssistant("Save preferences"))
     }
 
 
-def test_invalid_explicit_action_does_not_trigger_the_default_button_action():
-    app = _app("""
+@pytest.mark.parametrize("action", ["@Set(1, 2)", '@Bogus("no")'])
+def test_invalid_explicit_action_does_not_trigger_the_default_button_action(action):
+    app = _app(f"""
 import streamlit as st
 from openui_streamlit import render
 
 st.session_state.setdefault("events", [])
-render('root = Stack([Button("Invalid", @Set(1, 2)), Button("Continue")])',
+render('root = Stack([Button("Invalid", {action}), Button("Continue")])',
        key="actions", on_action=st.session_state.events.append)
 """).run()
     assert not app.exception
@@ -1243,3 +1244,69 @@ plain = Input("plain", null, null, null, $city)
     assert app.markdown[0].value == "City=Oslo"
     assert [widget.value for widget in app.text_input] == ["Oslo", "Oslo"]
     assert [widget.key for widget in app.text_input] == keys
+
+
+def test_secondary_form_actions_validate_writes_and_allow_local_cancel():
+    app = _app("""
+import streamlit as st
+from openui_streamlit import render
+
+events = st.session_state.setdefault("events", [])
+calls = st.session_state.setdefault("calls", [])
+
+async def save(name):
+    calls.append(name)
+
+st.session_state.view = render('''
+root = Form("contact", Buttons([write, send, reset]), [FormControl("Name", field)])
+$name = ""
+$dirty = true
+field = Input("name", null, "text", {required: true}, $name)
+write = Button("Save", @Run(store), "secondary")
+send = Button("Send", @ToAssistant("send"), "secondary")
+reset = Button("Cancel", @Set($dirty, false), "secondary")
+store = Mutation("save", {name: $name})
+''', key="contact", tools={"save": save}, on_action=events.append)
+""").run()
+    for index in (0, 1, 2):
+        app.button[index].click().run()
+        assert not app.exception and app.error
+    assert app.session_state.events == []
+    assert app.session_state.calls == []
+    assert app.session_state.view.state["$dirty"] is False
+    app.text_input[0].set_value("Ada").run()
+    app.button[0].click().run()
+    app.button[1].click().run()
+    assert not app.exception and not app.error
+    assert app.session_state.calls == ["Ada"]
+    assert [event["humanFriendlyMessage"] for event in app.session_state.events] == ["send"]
+
+
+def test_boolean_replacement_draws_before_stream_finishes(monkeypatch):
+    from threading import Event
+
+    visible = Event()
+    draw = st.text
+
+    def observe(value, **kwargs):
+        result = draw(value, **kwargs)
+        if value == "true":
+            visible.set()
+        return result
+
+    monkeypatch.setattr(st, "text", observe)
+    app = _app(r"""
+import streamlit as st
+from openui_streamlit import stream
+
+def chunks():
+    yield 'root = Stack([x])\nx = 1'
+    yield '\nx = true'
+    assert st.session_state.visible.wait(timeout=3)
+
+stream(chunks(), key="typed")
+""")
+    app.session_state.visible = visible
+    app.run()
+    assert not app.exception
+    assert [item.value for item in app.text] == ["true"]

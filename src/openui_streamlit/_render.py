@@ -8,21 +8,18 @@ import json
 from collections import Counter, deque
 from collections.abc import AsyncIterable, Callable, Iterable, Iterator, Mapping
 from contextlib import nullcontext
-from contextvars import copy_context
 from dataclasses import asdict, dataclass, field, replace
 from functools import lru_cache
-from queue import Empty, Queue
-from threading import Thread
 from time import monotonic
 from typing import Any
 
 import streamlit as st
 from streamlit.delta_generator import DeltaGenerator
-from streamlit.runtime.scriptrunner import add_script_run_ctx
 
 from ._components import COMPONENTS, web_url
 from ._data import DATA_COMPONENTS
 from ._inputs import FORM_COMPONENTS, fields_in
+from ._streaming import consume
 from ._streamlit_messages import NativeOutput, stage_messages
 from ._theme import Theme, ThemeOverride, resolve_theme
 from .lang import (
@@ -262,7 +259,7 @@ class ComponentContext:
         if isinstance(action, dict) and action.get("type") == "open_url":
             is_link, url = True, web_url(action.get("url", (action.get("params") or {}).get("url")))
 
-        validates = primary and self.form is not None and not is_link
+        validates = self.form is not None and not is_link
         if validates and isinstance(action, Action):
             validates = any(self._submits(step) for step in action.steps)
 
@@ -448,6 +445,28 @@ def _replace_preview_leaf(
     return True
 
 
+def _preview_equal(left: Any, right: Any) -> bool:
+    """Compare nested UI values without equating booleans with numbers."""
+    if left is right:
+        return True
+    if type(left) is not type(right):
+        return False
+    if isinstance(left, Element):
+        return (
+            left.type == right.type
+            and left.statement_id == right.statement_id
+            and left.component_id == right.component_id
+            and _preview_equal(left.props, right.props)
+        )
+    if isinstance(left, Mapping):
+        return left.keys() == right.keys() and all(
+            _preview_equal(value, right[key]) for key, value in left.items()
+        )
+    if isinstance(left, (list, tuple)):
+        return len(left) == len(right) and all(map(_preview_equal, left, right))
+    return left == right
+
+
 def _draw_retained(
     retained: _RetainedPreview,
     context: ComponentContext,
@@ -479,9 +498,8 @@ def _draw_retained(
     if (
         same_path
         and not custom
-        and type(retained.value) is type(node)
-        and retained.value == node
-        and (single or retained.state == state)
+        and _preview_equal(retained.value, node)
+        and (single or _preview_equal(retained.state, state))
     ):
         return
 
@@ -718,6 +736,8 @@ def stream(
     if view.setup_error:
         _finish(st.empty(), context, on_error=on_error, on_errors=on_errors, debug=debug)
         return runtime
+    view.reported = ()
+    _report_errors(view, (), on_errors)
     parser = StreamingParser(runtime.library)
     preview = replace(view, runtime=runtime.preview(), native_output=view.native_output.copy())
     preview_context = replace(context, _view=preview)
@@ -739,7 +759,10 @@ def stream(
         frame = preview.runtime.load(program, source=parser.source)
         if frame.root is not None:
             last_drawable = program, parser.source
-        if previous is None or (frame.root, frame.state) != (previous.root, previous.state):
+        if previous is None or not (
+            _preview_equal(frame.root, previous.root)
+            and _preview_equal(frame.state, previous.state)
+        ):
             errors, retained = _draw_stream_preview(body, preview_context, frame, retained)
             previous = frame
             if debug:
@@ -757,70 +780,11 @@ def stream(
         if monotonic() >= next_preview:
             publish_preview()
 
-    async def consume_async() -> None:
-        iterator = aiter(chunks)
-        end = object()
-        while True:
-            if pending is None:
-                chunk = await anext(iterator, end)
-            else:
-                incoming = asyncio.ensure_future(anext(iterator, end))
-                try:
-                    done, _ = await asyncio.wait((incoming,), timeout=next_preview - monotonic())
-                    if not done:
-                        publish_preview()
-                    chunk = await incoming
-                finally:
-                    if not incoming.done():
-                        incoming.cancel()
-                        await asyncio.gather(incoming, return_exceptions=True)
-            if chunk is end:
-                return
-            push(chunk)
-
-    def consume_sync() -> None:
-        end = object()
-        requests: Queue[bool] = Queue()
-        incoming: Queue[tuple[Any, BaseException | None]] = Queue()
-
-        def read_chunks() -> None:
-            try:
-                iterator = iter(chunks)
-                while requests.get():
-                    chunk = next(iterator, end)
-                    incoming.put((chunk, None))
-                    if chunk is end:
-                        return
-            except BaseException as exc:
-                incoming.put((end, exc))
-
-        # Only the producer runs off-thread. Keep the caller's Streamlit and
-        # Python contexts available to generators that read session state.
-        worker = Thread(target=copy_context().run, args=(read_chunks,), daemon=True)
-        add_script_run_ctx(worker)
-        worker.start()
-        try:
-            while True:
-                requests.put(True)
-                timeout = max(0.0, next_preview - monotonic()) if pending is not None else None
-                try:
-                    chunk, error = incoming.get(timeout=timeout)
-                except Empty:
-                    publish_preview()
-                    chunk, error = incoming.get()
-                if error is not None:
-                    raise error
-                if chunk is end:
-                    return
-                push(chunk)
-        finally:
-            requests.put(False)
+    def preview_timeout() -> float | None:
+        return max(0.0, next_preview - monotonic()) if pending is not None else None
 
     try:
-        if isinstance(chunks, AsyncIterable):
-            asyncio.run(consume_async())
-        else:
-            consume_sync()
+        consume(chunks, push, preview_timeout, publish_preview)
     except (Exception, asyncio.CancelledError) as exc:
         issue = OpenUIError("stream", "stream-interrupted", str(exc))
         has_final_view = runtime.frame is not None and runtime.program.final

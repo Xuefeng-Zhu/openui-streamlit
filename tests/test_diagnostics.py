@@ -300,3 +300,49 @@ render(st.session_state.source, key="replace", library=library,
     assert not app.exception and not app.error
     assert app.markdown[0].value == "Kit x1"
     assert app.session_state.changes == [(issue,), ()]
+
+
+def test_new_stream_resets_public_errors_before_reporting_identical_issues():
+    app = AppTest.from_string("""
+import streamlit as st
+from openui_streamlit import stream
+
+issues = st.session_state.setdefault("issues", [])
+changes = st.session_state.setdefault("changes", [])
+stream(['root = Stack([TextContent("ok"), ', 'Unknown()])'], key="same",
+       on_error=issues.append, on_errors=changes.append)
+""")
+    app.run()
+    app.run()
+    assert not app.exception
+    assert [issue.code for issue in app.session_state.issues] == ["unknown-component"] * 2
+    assert [[i.code for i in group] for group in app.session_state.changes] == [
+        ["unknown-component"],
+        [],
+        ["unknown-component"],
+    ]
+
+
+def test_late_fence_drops_cached_diagnostics_as_soon_as_prose_is_hidden():
+    library = library_spec()
+    parser = StreamingParser(library)
+    for char in 'Here you go:\n```openui\nroot = TextContent("ok")\n```':
+        frame = parser.push(char)
+        assert frame == StreamingParser(library).push(parser.source)
+    assert parser.end() == parse(parser.source, library)
+
+
+def test_stable_statements_reuse_compilation_but_recompute_dependencies():
+    library = library_spec()
+    parser = StreamingParser(library)
+    first = parser.push('root = TextContent(q)\nq = Query("read", args, "")\nargs = $id')
+    assert first.query_state_reads["q"] == {"$id"}
+    second = parser.push("\nargs = $tag")
+    for name in ("root", "q"):
+        assert second.statements[name] is first.statements[name]
+    assert second.query_state_reads["q"] == {"$tag"}
+    assert second == StreamingParser(library).push(parser.source)
+    replacement = parser.push("\n```openui\nroot = Stack([Unknown()])\n```")
+    assert replacement == StreamingParser(library).push(parser.source)
+    assert not replacement.query_state_reads
+    assert parser.end() == parse(parser.source, library)
