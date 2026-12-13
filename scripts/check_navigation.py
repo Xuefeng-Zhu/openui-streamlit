@@ -194,7 +194,8 @@ def main() -> None:
             expect(selector).to_be_enabled()
             expect(replay.get_by_text("✓ report · Complete", exact=True)).to_be_visible()
             # Let the chart mount before opening the keyboard-driven menu.
-            expect(replay.get_by_role("img", name=re.compile("Shipments"))).to_be_visible()
+            trend = replay.get_by_role("tabpanel", name="Volume trend")
+            expect(trend.get_by_role("img")).to_be_visible()
             selector.press("ArrowDown")
             expect(replay.get_by_role("option")).to_have_count(3)
             selector.press_sequentially("Coastal")
