@@ -196,6 +196,9 @@ def main() -> None:
             # Let the chart mount before opening the keyboard-driven menu.
             trend = replay.get_by_role("tabpanel", name="Volume trend")
             expect(trend.get_by_role("img")).to_be_visible()
+            selector.scroll_into_view_if_needed()
+            selector.focus()
+            expect(selector).to_be_focused()
             selector.press("ArrowDown")
             expect(replay.get_by_role("option")).to_have_count(3)
             selector.press_sequentially("Coastal")
