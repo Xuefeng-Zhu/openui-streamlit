@@ -39,7 +39,7 @@
     },
     {
       "pause": 0.15,
-      "delta": "save = Button(\"Save handoff\", Action([@Run(saved), @ToAssistant(\"Summarize the saved handoff\", {region: $region, note: $note}), @Reset($note)]))\nfollowup = FollowUpBlock([FollowUpItem(\"Which hub needs attention?\")])"
+      "delta": "save = Button(\"Save handoff\", Action([@Run(saved), @ToAssistant(\"Summarize the saved handoff\", {region: $region, note: $note})]))\nfollowup = FollowUpBlock([FollowUpItem(\"Which hub needs attention?\")])"
     }
   ]
 }

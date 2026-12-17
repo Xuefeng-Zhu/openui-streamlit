@@ -122,8 +122,9 @@ through a Python tool. The replays need no API credentials.
 Watch the region controls appear while the form loads. Once the controls
 are enabled, select **Coastal**. The order count changes from 1284 to 856.
 Enter `Check the Portland backlog.` and click **Save handoff**. The note
-appears under **Saved handoffs** with the selected region. The cleared
-required field shows a validation message.
+appears under **Saved handoffs** with the selected region. The form keeps
+the saved text so you can review it. Clearing the note brings back the
+required-field warning.
 
 ### Live mode
 
